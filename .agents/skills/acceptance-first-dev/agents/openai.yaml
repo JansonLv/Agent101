@@ -1,0 +1,3 @@
+interface:
+  display_name: "验收先行开发"
+  short_description: "先制定可验证的验收规则，按需先写测试，再开发并逐项自测"
