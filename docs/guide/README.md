@@ -2,7 +2,7 @@
 
 跟随 [AI Agent 101](https://agent101.riconext.cn/course/) 的七章课程，在同一个项目中逐步实现 Agent 平台。后端用 Go 实践，每课保留原课程的学习目标和验收要求。
 
-**从这里继续**　[第 1 章第 3 课 · 模型 API 与调用边界](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-03-llm-api-model-boundaries.html)。使用 Gin 的本机 HTTP 服务已通过验收，下一步明确网关与模型之间的请求、响应和错误边界。
+**从这里继续**　[第 1 章第 4 课 · 用 Provider 隔离模型服务，接入 Mock](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-04-provider-abstraction-mock.html)。上一课已在纸上走完一次模型调用。下一步在 Gin 中实现 `POST /v1/chat`，用本地模拟回复验证消息能否传到 Provider 并返回前端。
 
 ## 学习路线
 
@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | 01 | [认识 Agent 工程与课程平台](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-01-agent-engineering-map.html) | [已完成 · 书面自检](01-llm-gateway/01-认识Agent工程.md) |
 | 02 | [建立可测试的后端](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-02-testable-backend.html) | [已完成 · 学习笔记](01-llm-gateway/02-建立可测试的后端.md) |
-| 03 | [模型 API 与调用边界](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-03-llm-api-model-boundaries.html) | 未开始 |
+| 03 | [理解 LLM API 与模型调用边界](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-03-llm-api-model-boundaries.html) | [已完成 · 书面自检](01-llm-gateway/03-从一次模型调用到模型网关的设计.md) |
 | 04 | [用 Provider 隔离模型服务，接入 Mock](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-04-provider-abstraction-mock.html) | 未开始 |
 | 05 | [接入 OpenAI 兼容服务](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-05-openai-compatible-provider.html) | 未开始 |
 | 06 | [管理提示词模板、变量与版本](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-06-prompt-management.html) | 未开始 |
