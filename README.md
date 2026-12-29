@@ -6,7 +6,9 @@
 
 ## 运行 HTTP 服务
 
-服务使用 Go 和 Gin，模块要求 Go 1.22 或更高版本。首次运行会下载依赖，无需配置模型密钥。从项目根目录执行下面的命令。
+服务使用 Go 1.27.5 和 Gin v1.13.0。使用 asdf 时，可以在项目根目录运行 `asdf install golang`，安装 [.tool-versions](.tool-versions) 指定的 Go 版本。其他安装方式只需满足 [go.mod](apps/api/go.mod) 的 Go 版本要求。
+
+从项目根目录执行下面的命令。首次运行会下载依赖，无需配置模型密钥。
 
 ```sh
 cd apps/api
