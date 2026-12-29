@@ -76,7 +76,10 @@ func TestDocs(t *testing.T) {
 	if got, _, _ := strings.Cut(response.Header().Get("Content-Type"), ";"); got != "text/html" {
 		t.Errorf("Content-Type = %q, want text/html", got)
 	}
-	for _, want := range []string{"Agent Platform API", "0.1.0", "GET /health", `href="/health"`} {
+	for _, want := range []string{
+		"Agent Platform API", "0.1.0", "GET /health", `href="/health"`,
+		"POST /v1/chat", "application/json", "messages", "Mock 回复：我收到了『再见』", "mock-1", "422",
+	} {
 		if !strings.Contains(response.Body.String(), want) {
 			t.Errorf("GET /docs: missing %q", want)
 		}
