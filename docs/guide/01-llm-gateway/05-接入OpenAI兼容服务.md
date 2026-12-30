@@ -2,7 +2,7 @@
 
 [学习目录](../README.md) · [上一课](04-用Provider隔离模型服务.md) · [原讲义](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-05-openai-compatible-provider.html)
 
-**进行中 · 任务 1～4 已通过。** [任务 4](#58-任务-4-逐段读取回答)已确认假上游发出第二段前，Go 回调就收到了第一段。下一步从[任务 5](#59-任务-5-把上游失败告诉调用方)继续，查看调用失败时客户端和日志各能看到什么。每次只复制一个任务的「AI 开发指令」。看过代码、对照实测结果后再继续。六个开发任务都能用假数据完成，只有最后的真实联调需要密钥。
+**进行中 · 任务 1～5 已通过。** [任务 5](#59-任务-5-把上游失败告诉调用方)已确认四类上游错误会返回 502，开发者能用响应中的 `run_id` 找到同一次失败的日志。下一步从[任务 6](#510-任务-6-启动时选择模型服务)继续，让启动配置决定用哪种 Provider。每次只复制一个任务的「AI 开发指令」。看过代码、对照实测结果后再继续。六个开发任务都能用假数据完成，只有最后的真实联调需要密钥。
 
 ## 5.1 需求背景
 
@@ -342,7 +342,7 @@ go test -race -count=1 ./...
 
 首次运行因 `undefined: NewOpenAICompatibleProvider` 编译失败。实现后，6 个专项测试及其 29 个子测试、全量回归、`go vet` 和竞态检测均通过。另在清空环境、仅允许本机出站连接并禁止访问项目真实 `.env` 的沙箱中连续通过 10 轮专项。
 
-本步直接调用 `Complete`，未访问真实模型。Gin 启动时仍注入 Mock。把用量写成对外 JSON 的 `null` 或 `0`、将错误转换为 502 和通过配置切换服务，留待后续任务验收。
+本步直接调用 `Complete`，未访问真实模型。将上游错误转换为 502 见[任务 5](#59-任务-5-把上游失败告诉调用方)。用配置切换服务和检查对外 JSON 的 `null` 或 `0`，留到任务 6 验收。
 
 ## 5.8 任务 4 逐段读取回答
 
@@ -445,21 +445,43 @@ go test -race -count=1 ./...
 回填任务 5 的讲解和验收记录，停在本任务。
 ```
 
-### 代码讲解（实现后对照）
+### 代码讲解
 
-从 [ChatService.Chat](../../../apps/api/chat_service.go) 的错误分支读起。第 4 课只有成功时才创建 `run_id`，失败时返回空响应和错误。因此读 [chatHandler](../../../apps/api/chat_http.go) 时，要检查失败编号在哪里生成，日志和响应是否共用这一次生成的值。
+两位用户同时问“那订单导出会受影响吗？”，两次调用都超时。两人收到的错误码都叫 `provider_timeout`。怎样查到其中一人的那次请求？沿着[聊天接口](../../../apps/api/chat_http.go)读一遍。
 
-在 [chat_http_test.go](../../../apps/api/chat_http_test.go) 找到 `TestChatHTTPProviderError`。它虽然叫这个名字，实际传入的是普通的 `errors.New("internal details")`。保留这个 500 用例，再用 `errors.As` 等方式识别有明确类型的上游错误。响应说明只取可公开的内容。
+1. `chatHandler` 校验四条消息和生成参数，再调用 [ChatService.Chat](../../../apps/api/chat_service.go)。服务只在成功时生成回答编号。调用失败时，服务把原错误交回，接口转到 `writeChatError`。
+2. `errors.As` 会沿错误链查找 [`*ProviderError`](../../../apps/api/provider.go)。即使外层加了“调用失败”这样的说明，仍能识别里面的上游错误。单凭一段错误文字包含 `provider_timeout`，不能把普通内部错误当成上游超时。
+3. `publicProviderMessages` 只给 5.4 的四个错误码提供固定说明。这样，即使错误链里带有密钥或上游原文，也不会把它们写进响应和日志。其他错误继续返回通用 500。
+4. `writeChatError` 用 `rand.Text()` 为这次失败生成一个编号。日志写入该编号与错误码，502 响应复用同一个编号，再附上给用户看的说明。沿用上面的示例编号，搜索 `run_id=run-failed-05` 就能找到下面这条记录。
+
+```text
+provider call failed run_id=run-failed-05 code=provider_timeout
+```
+
+再读 [TestChatHTTPProviderError](../../../apps/api/chat_http_test.go)。测试把假密钥和上游原文放进包装错误，`postFailingChat` 通过 Gin 发送 5.2 的请求，并单独捕获这次请求的日志。测试从响应中读出 `run_id` 和 `code`，逐个比对同一条日志里的两个字段，同时检查多次调用的编号没有重复。
 
 ### 实际验收
 
+在 `apps/api` 运行。用 `newHandlerWithProvider` 注入测试实现，直接经过 Gin 路由，未启动独立服务或访问真实模型。
+
 ```sh
 go test -count=1 -v -run '^TestChatHTTP' .
+go test -count=1 ./...
+go vet ./...
+go test -race -count=1 ./...
 ```
 
-| 编号 | 预期 | 实测 |
+| 编号 | 进程内实测 | 结论 |
 | --- | --- | --- |
-| A10 | 四类 502 各有安全的说明，响应编号与日志一致，没有假密钥和上游原文。普通错误 500，输入错误 422 | 未验证 |
+| A10 | 超时、无法连接、上游 HTTP 错误、响应无法解析各测直接返回与包装返回。8 次请求均为 502，每次只调用一次 `Complete`。响应只有 `code`、`message`、`run_id`。8 个编号非空且互不重复，逐次匹配日志中的编号和错误码。响应和日志均未出现假密钥或上游原文 | 通过 |
+
+首次运行新增用例时，8 组上游错误都得到 `500 {"error":"chat failed"}`。完成错误分类后，专项、全量测试、`go vet` 和竞态检测均通过。原有行为也做了回归。
+
+- **500**　`TestChatHTTPInternalError` 覆盖普通错误、文字中含已知错误码的普通错误和未收录的 Provider 错误码。三组都只返回 `{"error":"chat failed"}`。
+- **422**　`TestChatHTTPInvalidRequest` 的六组非法输入均指出问题，调用 Provider 0 次。
+- **200**　`TestChatHTTPOrder` 和 [TestGenerationForwarding](../../../apps/api/generation_test.go) 验证订单追问的成功响应仍有六个字段，带上限 128 时 Mock 用量仍为 11/25。
+
+本步验证了 Gin 收到上游错误后怎样响应。由配置选中适配器、向本机假上游发出请求并把 429 转换为 502 的整条路径，留到任务 6 验收。
 
 ## 5.10 任务 6 启动时选择模型服务
 
@@ -579,6 +601,6 @@ curl -i "$base/v1/chat" -H 'Content-Type: application/json' --data-binary "$ques
 2. 为什么 `choices: []` 在一次完整回答和流式统计事件中有不同的处理？[对照任务 3](#57-任务-3-取得完整回答) 和 [任务 4](#58-任务-4-逐段读取回答)
 3. 为什么收到两段文字后还要检查回调时机和结束标记？[对照任务 4](#58-任务-4-逐段读取回答)
 
-**当前进度**　任务 1～4 已通过。A3 确认聊天服务传递上限 128，A5、A8 在本机假上游分别收到了普通和流式请求中的 `max_tokens=128`。这些环节分开验证，启动后的 Gin 服务仍固定使用 Mock。任务 5、6 和整课联调均未验证。每次完成任务后按编号补上实测和代码位置，同步[学习进度](../README.md)与[开发日志](../../dev-log.md)。
+**当前进度**　任务 1～5 已通过。上限 128 的传递、适配器的完整与流式调用、Gin 的 502 响应和日志编号都已分别验证。启动后的 Gin 服务仍固定使用 Mock。任务 6 和整课联调均未验证。每次完成任务后按编号补上实测和代码位置，同步[学习进度](../README.md)与[开发日志](../../dev-log.md)。
 
 这次每个客户端还要自己写“只依据原文作答”这条规则。如果订单公告摘要有三个入口，改一次规则就得检查三个地方。[第 6 课](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-06-prompt-management.html)会把这些提示词整理成带变量和版本的模板。

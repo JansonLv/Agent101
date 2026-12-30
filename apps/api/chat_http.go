@@ -1,8 +1,11 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -28,9 +31,30 @@ func chatHandler(service *ChatService) gin.HandlerFunc {
 
 		resp, err := service.Chat(c.Request.Context(), req)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "chat failed"})
+			writeChatError(c, err)
 			return
 		}
 		c.JSON(http.StatusOK, resp)
 	}
+}
+
+// 只公开约定的错误码和固定说明，避免把上游正文或包装错误中的密钥带出接口。
+var publicProviderMessages = map[string]string{
+	"provider_timeout":          "模型服务响应超时",
+	"provider_network_error":    "无法连接模型服务",
+	"provider_http_error":       "模型服务返回了 HTTP 错误",
+	"invalid_provider_response": "模型服务返回了无法识别的数据",
+}
+
+func writeChatError(c *gin.Context, err error) {
+	var upstream *ProviderError
+	if errors.As(err, &upstream) && upstream != nil {
+		if message, ok := publicProviderMessages[upstream.Code]; ok {
+			runID := rand.Text()
+			log.Printf("provider call failed run_id=%s code=%s", runID, upstream.Code)
+			c.JSON(http.StatusBadGateway, gin.H{"code": upstream.Code, "message": message, "run_id": runID})
+			return
+		}
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "chat failed"})
 }

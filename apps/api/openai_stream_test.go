@@ -153,7 +153,7 @@ data: {"choices":[{"delta":{"content":" 继续\n"}}]}
 			body := &trackedBody{Reader: tc.reader}
 			requests := 0
 			provider := NewOpenAICompatibleProvider(openAISettings("http://127.0.0.1/v1"))
-			provider.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			setOpenAITransport(t, provider, func(*http.Request) (*http.Response, error) {
 				requests++
 				return &http.Response{StatusCode: tc.status, Body: body}, nil
 			})
@@ -204,7 +204,7 @@ func TestOpenAIStreamStops(t *testing.T) {
 			body := &trackedBody{Reader: io.MultiReader(strings.NewReader(firstOrderEvent), rest)}
 			requests := 0
 			provider := NewOpenAICompatibleProvider(openAISettings("http://127.0.0.1/v1"))
-			provider.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			setOpenAITransport(t, provider, func(*http.Request) (*http.Response, error) {
 				requests++
 				return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 			})
@@ -265,7 +265,7 @@ func TestOpenAIStreamReadDeadline(t *testing.T) {
 				settings.Timeout = timeout
 				provider := NewOpenAICompatibleProvider(settings)
 				body := &trackedBody{}
-				provider.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				setOpenAITransport(t, provider, func(r *http.Request) (*http.Response, error) {
 					body.Reader = io.MultiReader(strings.NewReader(firstOrderEvent), stalledStream{r.Context()})
 					return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 				})

@@ -176,6 +176,16 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
+// 只有替换传输层的测试需要访问具体实现，业务接口不暴露 HTTP 客户端。
+func setOpenAITransport(t *testing.T, provider ModelProvider, transport roundTripFunc) {
+	t.Helper()
+	p, ok := provider.(*OpenAICompatibleProvider)
+	if !ok {
+		t.Fatalf("unexpected provider type %T", provider)
+	}
+	p.client.Transport = transport
+}
+
 func TestOpenAICompleteTransport(t *testing.T) {
 	const providerTimeout, callerTimeout = 500 * time.Millisecond, 50 * time.Millisecond
 	for _, tc := range []struct {
@@ -208,7 +218,7 @@ func TestOpenAICompleteTransport(t *testing.T) {
 					defer stop()
 				}
 				calls := 0
-				provider.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				setOpenAITransport(t, provider, func(r *http.Request) (*http.Response, error) {
 					calls++
 					if tc.code == "provider_network_error" {
 						return nil, errors.New("connection failed: " + testAPIKey)
@@ -253,7 +263,7 @@ func TestOpenAICompleteCancelOnResponse(t *testing.T) {
 	defer cancel()
 	body := &trackedBody{Reader: strings.NewReader(testAPIKey)}
 	provider := NewOpenAICompatibleProvider(openAISettings("http://127.0.0.1/v1"))
-	provider.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+	setOpenAITransport(t, provider, func(*http.Request) (*http.Response, error) {
 		cancel()
 		return &http.Response{StatusCode: http.StatusTooManyRequests, Body: body}, nil
 	})
@@ -281,7 +291,7 @@ func TestOpenAICompleteResponseBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := &trackedBody{Reader: tc.reader}
 			provider := NewOpenAICompatibleProvider(openAISettings("http://127.0.0.1/v1"))
-			provider.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			setOpenAITransport(t, provider, func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: tc.status, Body: body}, nil
 			})
 			req := orderChatRequest(t, nil)
