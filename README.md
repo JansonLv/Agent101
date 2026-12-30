@@ -4,6 +4,12 @@
 
 [学习目录与进度](docs/guide/README.md) · [开发日志](docs/dev-log.md) · [协作约定](AGENTS.md)
 
+## 在浏览器里读笔记
+
+在项目根目录运行 `./tools/docs/serve`，打开[本地学习目录](http://127.0.0.1:4317/)。已用 Hugo 0.173.2 验证。macOS 可用 `brew install hugo` 安装，已安装旧版时用 `brew upgrade hugo` 升级。
+
+保存 `docs/` 下的 Markdown 后，浏览器会自动刷新。笔记中的源码链接用本机 VS Code 打开。阅读服务独立于网关，只监听本机，按 Ctrl+C 停止。
+
 ## 运行 HTTP 服务
 
 服务使用 Go 1.27.5 和 Gin v1.13.0。使用 asdf 时，可以在项目根目录运行 `asdf install golang`，安装 [.tool-versions](.tool-versions) 指定的 Go 版本。其他安装方式只需满足 [go.mod](apps/api/go.mod) 的 Go 版本要求。
@@ -35,7 +41,7 @@ curl -i http://127.0.0.1:8000/v1/chat \
 2. 设置 `MODEL_PROVIDER=openai_compatible`、`MODEL_BASE_URL`、`MODEL_API_KEY` 和可用的 `MODEL_NAME`。基础地址按服务要求包含版本路径，例如 `https://models.example.com/v1`，适配器会追加 `/chat/completions`。`MODEL_TIMEOUT_SECONDS` 默认 30，允许正小数。
 3. 在 `apps/api` 运行 `go run .`，先检查 `/health` 中的 `provider` 是否为 `openai_compatible`。健康检查不会调用上游。确认后再发聊天请求，这会向配置的服务发送对话，可能产生费用。
 
-上游调用失败时，客户端会收到 HTTP 502，可用响应中的 `run_id` 查找同一次失败的日志。详细操作和验证范围见[第 5 课](docs/guide/01-llm-gateway/05-接入OpenAI兼容服务.md#510-任务-6-启动时选择模型服务)。
+上游调用失败时，客户端会收到 HTTP 502，可用响应中的 `run_id` 查找同一次失败的日志。详细操作和验证范围见[第 5 课](docs/guide/01-llm-gateway/05-接入OpenAI兼容服务.md#510-整课验收)。
 
 ## 目录结构
 
