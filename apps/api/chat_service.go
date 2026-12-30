@@ -18,7 +18,7 @@ func NewChatService(provider ModelProvider) *ChatService {
 // Chat 接收已校验的请求，模型选择和用量统计交给 Provider。
 func (s *ChatService) Chat(ctx context.Context, req ChatRequest) (ChatResponse, error) {
 	started := time.Now()
-	result, err := s.provider.Complete(ctx, req.Messages, req.Model)
+	result, err := s.provider.Complete(ctx, req.Messages, req.Model, req.generationConfig())
 	latencyMS := time.Since(started).Milliseconds()
 	if err != nil {
 		return ChatResponse{}, err

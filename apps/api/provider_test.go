@@ -11,14 +11,14 @@ import (
 // exampleProvider 只演示接口的用法，回答由测试给定，不根据消息生成。
 type exampleProvider struct{}
 
-func (exampleProvider) Complete(ctx context.Context, _ []ChatMessage, _ *string) (ProviderResult, error) {
+func (exampleProvider) Complete(ctx context.Context, _ []ChatMessage, _ *string, _ GenerationConfig) (ProviderResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ProviderResult{}, err
 	}
 	return ProviderResult{Text: "公告未列出受影响的调用方。", Model: "demo-a"}, nil
 }
 
-func (exampleProvider) Stream(ctx context.Context, _ []ChatMessage, _ *string, emit func(string) error) error {
+func (exampleProvider) Stream(ctx context.Context, _ []ChatMessage, _ *string, _ GenerationConfig, emit func(string) error) error {
 	for _, delta := range []string{"公告未列出", "受影响的调用方。"} {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -40,7 +40,7 @@ func TestModelProvider(t *testing.T) {
 	}}
 
 	t.Run("complete and stream", func(t *testing.T) {
-		result, err := provider.Complete(t.Context(), req.Messages, req.Model)
+		result, err := provider.Complete(t.Context(), req.Messages, req.Model, req.generationConfig())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,7 +50,7 @@ func TestModelProvider(t *testing.T) {
 		}
 
 		var deltas []string
-		err = provider.Stream(t.Context(), req.Messages, req.Model, func(delta string) error {
+		err = provider.Stream(t.Context(), req.Messages, req.Model, req.generationConfig(), func(delta string) error {
 			deltas = append(deltas, delta)
 			return nil
 		})
@@ -65,10 +65,10 @@ func TestModelProvider(t *testing.T) {
 	t.Run("already canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := provider.Complete(ctx, req.Messages, req.Model); !errors.Is(err, context.Canceled) {
+		if _, err := provider.Complete(ctx, req.Messages, req.Model, req.generationConfig()); !errors.Is(err, context.Canceled) {
 			t.Errorf("Complete() error = %v, want context.Canceled", err)
 		}
-		err := provider.Stream(ctx, req.Messages, req.Model, func(string) error {
+		err := provider.Stream(ctx, req.Messages, req.Model, req.generationConfig(), func(string) error {
 			t.Error("unexpected delta after cancellation")
 			return nil
 		})
@@ -81,7 +81,7 @@ func TestModelProvider(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		calls := 0
-		err := provider.Stream(ctx, req.Messages, req.Model, func(string) error {
+		err := provider.Stream(ctx, req.Messages, req.Model, req.generationConfig(), func(string) error {
 			calls++
 			cancel()
 			return nil
@@ -94,7 +94,7 @@ func TestModelProvider(t *testing.T) {
 	t.Run("emit error", func(t *testing.T) {
 		writeErr := errors.New("write failed")
 		calls := 0
-		err := provider.Stream(t.Context(), req.Messages, req.Model, func(string) error {
+		err := provider.Stream(t.Context(), req.Messages, req.Model, req.generationConfig(), func(string) error {
 			calls++
 			return writeErr
 		})

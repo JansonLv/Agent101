@@ -14,7 +14,11 @@ func chatHandler(service *ChatService) gin.HandlerFunc {
 		decoder := json.NewDecoder(c.Request.Body)
 		// 只接受一个 JSON 值，避免忽略有效请求后面追加的内容。
 		if err := decoder.Decode(&req); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid JSON request"})
+			message := "invalid JSON request"
+			if field, ok := err.(invalidChatField); ok {
+				message = field.Error()
+			}
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": message})
 			return
 		}
 		if err := req.Validate(); err != nil {

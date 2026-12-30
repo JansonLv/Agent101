@@ -2,7 +2,7 @@
 
 [学习目录](../README.md) · [上一课](04-用Provider隔离模型服务.md) · [原讲义](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-05-openai-compatible-provider.html)
 
-**进行中 · 任务 1 的配置读取和校验已通过。** 可以先复习[任务 1](#55-任务-1-读取配置)，再从[任务 2](#56-任务-2-传递生成参数)继续。每次只复制一个任务的「AI 开发指令」。看过代码、对照实测结果后再继续。六个开发任务都能用假数据完成，只有最后的真实联调需要密钥。
+**进行中 · 任务 1、2 已通过。** [任务 2](#56-任务-2-传递生成参数)已确认上限 128 传到 Provider。下一步从[任务 3](#57-任务-3-取得完整回答)继续，查看模型服务会收到什么。每次只复制一个任务的「AI 开发指令」。看过代码、对照实测结果后再继续。六个开发任务都能用假数据完成，只有最后的真实联调需要密钥。
 
 ## 5.1 需求背景
 
@@ -12,7 +12,7 @@
 
 先做个预测。假如在请求里加上 `"generation":{"max_output_tokens":128}`，仍然得到 HTTP 200，能说明这次回答最多生成 128 个 Token 吗？
 
-看一眼现有的 [ChatRequest](../../../apps/api/chat.go) 和 [chatHandler](../../../apps/api/chat_http.go)。结构体只有 `Messages` 和 `Model`，当前解码方式会忽略多出来的 `generation`。传了 128 和没传，对 Mock 来说完全一样。
+第 4 课的 `ChatRequest` 只有 `Messages` 和 `Model`，解码时会忽略多出来的 `generation`。本课任务 2 增加了这个字段，Mock 仍然回显相同的文字。想分辨参数有没有传到 Provider，需要在调用处记录它实际收到的值。
 
 本课要学会验证两件事。第一，**模型服务实际收到了什么**，包括四条消息和输出上限。第二，**用户最终收到了什么**，包括回答、用量，或一次能查到原因的失败。
 
@@ -228,7 +228,7 @@ go test -count=10 -run '^TestSettings' -exec "/usr/bin/env -i /usr/bin/sandbox-e
 
 ## 5.6 任务 2 传递生成参数
 
-**任务 1 后进行，验收 A3、A4。** 仍用 Mock，只扩展请求、校验、Provider 接口及其实现、调用点和相关测试。交付后应能在聊天服务的测试里看到 128。
+**任务 1 后进行，A3、A4 已通过进程内验收。** 本步扩展聊天请求、校验和 Provider 的两种调用方式。用第 4 课的 Mock 接收生成参数，观察 5.2 的上限 128 能传到哪里。
 
 | 字段 | 省略时 | 合法范围 | 本次怎么用 |
 | --- | --- | --- | --- |
@@ -253,22 +253,42 @@ Mock 仍回复“Mock 回复：我收到了『那订单导出会受影响吗？�
 回填任务 2 的代码讲解和实测，停在本任务。
 ```
 
-### 代码讲解（实现后对照）
+### 代码讲解
 
-1. 从 [chat_http.go](../../../apps/api/chat_http.go) 的 `Decode` 读到 [chat.go](../../../apps/api/chat.go) 的 `ChatRequest.Validate`。在消息都合法的前提下，对比 `"generation":{}`、`"generation":{"temperature":0}` 和 `"generation":{"temperature":null}`。第一个取 0.2，第二个保留 0，第三个应报错。Go 中仅凭解码后的数值无法区分这三种输入，要在解码时辨别缺项、明确给值和显式空值。
-2. 在 [ChatService.Chat](../../../apps/api/chat_service.go) 找到 `Complete`，对照 [ModelProvider](../../../apps/api/provider.go) 的两个签名。同步检查 [Mock](../../../apps/api/mock_provider.go)、[exampleProvider](../../../apps/api/provider_test.go)、[recordingChatProvider](../../../apps/api/chat_service_test.go) 和它保存的函数类型。Go 在编译时就会检查这些签名。
-3. 对比两个空串用例。HTTP 显式传 `"model":""` 要被拦下。原来[直接调用 Mock 的测试](../../../apps/api/mock_provider_test.go)绕过了入口校验，仍可验证它对空串的默认处理。
+先在 [TestGenerationForwarding](../../../apps/api/generation_test.go) 找到 `order follow-up`，沿用 5.2 的四条消息。假如有人把 128 写死成了 512，Mock 的正文和用量都不会变。哪条断言能发现这个错误？
+
+1. **解码时补齐缺项。** [chatHandler](../../../apps/api/chat_http.go) 调用 `Decode(&req)` 时，Go 会执行 [ChatRequest.UnmarshalJSON](../../../apps/api/chat.go)。`defaultGenerationConfig()` 先准备 0.2、1 和 512。临时结构 `generationInput` 的三个指针分别指向这些值。请求只写了上限 128，另外两个值保留。解码完成后，用三个指针最终指向的值组装 `GenerationConfig`。
+2. **调用前拦下非法值。** 显式传 `null` 会清空指针，解码时就能指出字段。传数字 0 则保留这个数字，交给 `ChatRequest.Validate` 按各字段的范围判断。模型名用 Unicode 码点数检查长度。入口拒绝空串，原来[直接调用 Mock 的测试](../../../apps/api/mock_provider_test.go)仍能单独验证它对空串的默认处理。
+3. **看 Provider 收到什么。** [ChatService.Chat](../../../apps/api/chat_service.go) 把 `req.generationConfig()` 作为第四个参数交给 `Complete`。如果直接用 Go 构造请求且省略整组参数，该方法也会提供默认值。[recordingChatProvider.Complete](../../../apps/api/chat_service_test.go) 先记录入参再转给 Mock。测试中的 `provider.generation != tc.want` 能发现 128 被换成了 512。
+4. **单独验证流式调用。** [ModelProvider](../../../apps/api/provider.go) 的 `Complete` 与 `Stream` 都按值接收生成参数。[MockProvider.Stream](../../../apps/api/mock_provider.go) 把同一份参数交给 `Complete`，再逐字调用 `emit`。测试直接调用 Go 方法检查片段拼接。HTTP 仍只返回完整 JSON。
+
+保留相同的四条消息，只改下面一项，观察错误出现在哪一步。
+
+| 输入变化 | 处理结果 | `Complete` 次数 |
+| --- | --- | --- |
+| `"generation":{}` | 省略全部字段，使用 0.2、1、512 | 1 |
+| `"generation":{"temperature":0}` | 温度允许为 0，实际传入 0、1、512 | 1 |
+| `"generation":{"temperature":null}` | 解码时报 `generation.temperature` 错误 | 0 |
+| `"generation":{"top_p":0}` | 解码得到 0，范围校验时报 `generation.top_p` 错误 | 0 |
 
 ### 实际验收
 
+在 `apps/api` 运行。专项包含 Gin 路由、参数传递、Mock 以及取消和回调失败的回归测试。
+
 ```sh
 go test -count=1 -v -run '^Test(Generation|Chat|ModelProvider|MockProvider)' .
+go test -count=1 ./...
+go vet ./...
 ```
 
-| 编号 | 预期 | 实测 |
+| 编号 | 进程内实测 | 结论 |
 | --- | --- | --- |
-| A3 | 对照记录的参数区分默认 512、自定义 128 和温度 0。Mock 模拟用量仍为 11、25 | 未验证 |
-| A4 | 检查范围两端和越界值。每个非法样例均为 422 且调用 0 次 | 未验证 |
+| A3 | 6 组订单请求均为 200，每次调用一次 `Complete`，上下文和四条消息不变。旧请求与空对象取 0.2、1、512，5.2 取 0.2、1、128，显式温度 0 保留。Mock 回复“Mock 回复：我收到了『那订单导出会受影响吗？』”，模拟用量 11、25。直接调用 `Stream` 拼接得到相同回复 | 通过 |
+| A4 | 温度 0 和 2、`top_p` 为 0.01 和 1、上限 1 和 8192、`model: null` 及 1、64 个中文字符的模型名均通过。19 组非法参数或模型名以及原有的缺消息 `{}` 均返回 422，指出字段，调用 0 次 | 通过 |
+
+首次在旧代码上跑 17 组异常输入，16 组错误地返回 200，数字类型的模型名返回 422 但未指出字段。随后补测全零参数与重复的 `top_p`。最终专项、全量测试和 `go vet` 通过，专项在空环境、禁网的 macOS 沙箱中也连续通过 10 轮。
+
+本步已确认 `max_output_tokens=128` 传到了 Go 的 Provider 接口。Mock 不会按这个值截断回复。上游 HTTP 请求中是否出现 `max_tokens=128`，留到任务 3 验证。
 
 ## 5.7 任务 3 取得完整回答
 
@@ -530,6 +550,6 @@ curl -i "$base/v1/chat" -H 'Content-Type: application/json' --data-binary "$ques
 2. 为什么 `choices: []` 在一次完整回答和流式统计事件中有不同的处理？[对照任务 3](#57-任务-3-取得完整回答) 和 [任务 4](#58-任务-4-逐段读取回答)
 3. 为什么收到两段文字后还要检查回调时机和结束标记？[对照任务 4](#58-任务-4-逐段读取回答)
 
-**当前进度**　任务 1 的配置读取和校验已通过进程内测试。运行中的服务仍沿用第 4 课的 Mock。任务 2～6 和整课联调均未验证。每次完成任务后按编号补上实测和代码位置，整课验收后同步[学习进度](../README.md)与[开发日志](../../dev-log.md)。
+**当前进度**　任务 1、2 已通过进程内测试。配置读取、请求校验和向 Provider 传递生成参数已验证，服务仍固定使用 Mock。任务 3～6 和整课联调均未验证。每次完成任务后按编号补上实测和代码位置，同步[学习进度](../README.md)与[开发日志](../../dev-log.md)。
 
 这次每个客户端还要自己写“只依据原文作答”这条规则。如果订单公告摘要有三个入口，改一次规则就得检查三个地方。[第 6 课](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-06-prompt-management.html)会把这些提示词整理成带变量和版本的模板。

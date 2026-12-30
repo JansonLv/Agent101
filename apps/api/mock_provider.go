@@ -9,7 +9,8 @@ import (
 // MockProvider 在本地回显最后一条用户消息，无需配置或密钥。
 type MockProvider struct{}
 
-func (MockProvider) Complete(ctx context.Context, messages []ChatMessage, model *string) (ProviderResult, error) {
+// Mock 固定回显用户消息，不按生成参数采样或截断。
+func (MockProvider) Complete(ctx context.Context, messages []ChatMessage, model *string, _ GenerationConfig) (ProviderResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ProviderResult{}, err
 	}
@@ -36,8 +37,8 @@ func (MockProvider) Complete(ctx context.Context, messages []ChatMessage, model 
 	}, nil
 }
 
-func (p MockProvider) Stream(ctx context.Context, messages []ChatMessage, model *string, emit func(string) error) error {
-	result, err := p.Complete(ctx, messages, model)
+func (p MockProvider) Stream(ctx context.Context, messages []ChatMessage, model *string, generation GenerationConfig, emit func(string) error) error {
+	result, err := p.Complete(ctx, messages, model, generation)
 	if err != nil {
 		return err
 	}

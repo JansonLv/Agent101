@@ -70,7 +70,7 @@ func TestMockProviderReplies(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for range 2 {
-				got, err := provider.Complete(t.Context(), tc.messages, tc.model)
+				got, err := provider.Complete(t.Context(), tc.messages, tc.model, defaultGenerationConfig())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -85,18 +85,18 @@ func TestMockProviderReplies(t *testing.T) {
 				}
 			}
 
-			checkMockStream(t, provider, tc.messages, tc.model, tc.wantText)
+			checkMockStream(t, provider, tc.messages, tc.model, defaultGenerationConfig(), tc.wantText)
 		})
 	}
 }
 
-func checkMockStream(t *testing.T, provider ModelProvider, messages []ChatMessage, model *string, want string) {
+func checkMockStream(t *testing.T, provider ModelProvider, messages []ChatMessage, model *string, generation GenerationConfig, want string) {
 	t.Helper()
 	// 让虚拟时钟推进每个字符的等待时间，不依赖机器的实际调度速度。
 	synctest.Test(t, func(t *testing.T) {
 		var text strings.Builder
 		last := time.Now()
-		err := provider.Stream(t.Context(), messages, model, func(delta string) error {
+		err := provider.Stream(t.Context(), messages, model, generation, func(delta string) error {
 			if !utf8.ValidString(delta) || utf8.RuneCountInString(delta) != 1 {
 				t.Fatalf("expected a single Unicode character, got %q", delta)
 			}
@@ -121,10 +121,10 @@ func TestMockProviderAlreadyCanceled(t *testing.T) {
 	messages := []ChatMessage{{Role: RoleUser, Content: "你好"}}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := provider.Complete(ctx, messages, nil); !errors.Is(err, context.Canceled) {
+	if _, err := provider.Complete(ctx, messages, nil, defaultGenerationConfig()); !errors.Is(err, context.Canceled) {
 		t.Errorf("Complete() error = %v, want context.Canceled", err)
 	}
-	err := provider.Stream(ctx, messages, nil, func(string) error {
+	err := provider.Stream(ctx, messages, nil, defaultGenerationConfig(), func(string) error {
 		t.Fatal("received text after cancellation")
 		return nil
 	})
@@ -155,7 +155,7 @@ func TestMockProviderStreamStops(t *testing.T) {
 				defer cancel()
 				calls := 0
 				start := time.Now()
-				err := provider.Stream(ctx, messages, nil, func(string) error {
+				err := provider.Stream(ctx, messages, nil, defaultGenerationConfig(), func(string) error {
 					calls++
 					if tc.emitErr != nil {
 						return tc.emitErr

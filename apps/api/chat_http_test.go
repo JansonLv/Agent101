@@ -76,28 +76,33 @@ func TestChatHTTPInvalidRequest(t *testing.T) {
 		{"extra JSON", `{"messages":[{"role":"user","content":"你好"}]} {}`, "JSON"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			provider := &recordingChatProvider{complete: MockProvider{}.Complete}
-			data := postChat(t, newHandlerWithProvider(provider), tc.body, http.StatusUnprocessableEntity)
-			if provider.calls != 0 {
-				t.Errorf("Complete calls = %d, want 0", provider.calls)
-			}
-			var problem struct {
-				Error string `json:"error"`
-			}
-			if err := json.Unmarshal(data, &problem); err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(problem.Error, tc.field) {
-				t.Errorf("expected error identifying %q, got %s", tc.field, data)
-			}
-			t.Logf("HTTP 422, Complete calls = %d, response = %s", provider.calls, data)
+			checkInvalidChatRequest(t, tc.body, tc.field)
 		})
 	}
 }
 
+func checkInvalidChatRequest(t *testing.T, body, field string) {
+	t.Helper()
+	provider := &recordingChatProvider{complete: MockProvider{}.Complete}
+	data := postChat(t, newHandlerWithProvider(provider), body, http.StatusUnprocessableEntity)
+	if provider.calls != 0 {
+		t.Errorf("Complete calls = %d, want 0", provider.calls)
+	}
+	var problem struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(data, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(problem.Error, field) {
+		t.Errorf("expected error identifying %q, got %s", field, data)
+	}
+	t.Logf("HTTP 422, Complete calls = %d, response = %s", provider.calls, data)
+}
+
 func TestChatHTTPProviderError(t *testing.T) {
 	provider := &recordingChatProvider{
-		complete: func(context.Context, []ChatMessage, *string) (ProviderResult, error) {
+		complete: func(context.Context, []ChatMessage, *string, GenerationConfig) (ProviderResult, error) {
 			return ProviderResult{}, errors.New("internal details")
 		},
 	}

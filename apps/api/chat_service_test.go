@@ -12,20 +12,22 @@ import (
 
 // 记录服务实际传入的参数，再交给每个用例指定的实现。
 type recordingChatProvider struct {
-	complete func(context.Context, []ChatMessage, *string) (ProviderResult, error)
-	calls    int
-	ctx      context.Context
-	messages []ChatMessage
-	model    *string
+	complete   func(context.Context, []ChatMessage, *string, GenerationConfig) (ProviderResult, error)
+	calls      int
+	ctx        context.Context
+	messages   []ChatMessage
+	model      *string
+	generation GenerationConfig
 }
 
-func (p *recordingChatProvider) Complete(ctx context.Context, messages []ChatMessage, model *string) (ProviderResult, error) {
+func (p *recordingChatProvider) Complete(ctx context.Context, messages []ChatMessage, model *string, generation GenerationConfig) (ProviderResult, error) {
 	p.calls++
 	p.ctx, p.messages, p.model = ctx, slices.Clone(messages), model
-	return p.complete(ctx, messages, model)
+	p.generation = generation
+	return p.complete(ctx, messages, model, generation)
 }
 
-func (*recordingChatProvider) Stream(context.Context, []ChatMessage, *string, func(string) error) error {
+func (*recordingChatProvider) Stream(context.Context, []ChatMessage, *string, GenerationConfig, func(string) error) error {
 	panic("ChatService.Chat unexpectedly called Stream")
 }
 
@@ -60,6 +62,9 @@ func TestChatServiceMock(t *testing.T) {
 		if provider.calls != call || provider.model != nil {
 			t.Fatalf("after request %d: Complete calls = %d, model = %v", call, provider.calls, provider.model)
 		}
+		if provider.generation != (GenerationConfig{Temperature: 0.2, TopP: 1, MaxOutputTokens: 512}) {
+			t.Errorf("default generation = %+v", provider.generation)
+		}
 		if provider.ctx != t.Context() || !slices.Equal(provider.messages, wantMessages) {
 			t.Fatal("Mock did not receive the original context and messages")
 		}
@@ -83,9 +88,9 @@ func TestChatServiceProvider(t *testing.T) {
 		req := orderChatRequest(t, new("requested-model"))
 		wantMessages := slices.Clone(req.Messages)
 		provider := &recordingChatProvider{
-			complete: func(ctx context.Context, messages []ChatMessage, model *string) (ProviderResult, error) {
+			complete: func(ctx context.Context, messages []ChatMessage, model *string, generation GenerationConfig) (ProviderResult, error) {
 				time.Sleep(37 * time.Millisecond)
-				result, err := exampleProvider{}.Complete(ctx, messages, model)
+				result, err := exampleProvider{}.Complete(ctx, messages, model, generation)
 				result.OutputTokens = new(0)
 				return result, err
 			},
@@ -123,7 +128,7 @@ func TestChatServiceProvider(t *testing.T) {
 func TestChatServiceProviderError(t *testing.T) {
 	wantErr := errors.New("provider failed")
 	provider := &recordingChatProvider{
-		complete: func(context.Context, []ChatMessage, *string) (ProviderResult, error) {
+		complete: func(context.Context, []ChatMessage, *string, GenerationConfig) (ProviderResult, error) {
 			return ProviderResult{Text: "未完成的回答"}, wantErr
 		},
 	}

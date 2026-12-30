@@ -99,7 +99,7 @@
 
 ### 怎样取得完整回答和逐段文本？
 
-`ModelProvider` 约定两种调用方式。任务 2 先用一份测试专用的固定回答演示怎么调用，任务 3 再让回复随用户输入变化。
+`ModelProvider` 约定两种调用方式。任务 2 先用一份测试专用的固定回答演示怎么调用，任务 3 再让回复随用户输入变化。下面保留第 4 课的签名。[第 5 课任务 2](05-接入OpenAI兼容服务.md#56-任务-2-传递生成参数)已在两个方法的 `model` 后增加 `generation GenerationConfig` 参数。
 
 ```go
 type ModelProvider interface {
@@ -279,7 +279,7 @@ ChatResponse、ModelProvider 和 MockProvider。只实现 ChatService 和对应�
 ### 代码讲解
 
 1. **外部选择 Provider。** `NewChatService(provider ModelProvider)` 把传入的实现保存在服务中。传入 Mock 时，回答会复述订单追问。换成任务 2 的测试实现时，回答变为“公告未列出受影响的调用方。”。两次都执行同一个 `Chat` 方法。
-2. **传入整段对话。** 测试里的 `orderChatRequest` 先校验 4.2 的请求。`Chat` 调用一次 `s.provider.Complete(ctx, req.Messages, req.Model)`，将上下文、四条消息和 `nil` 模型名原样交给 Mock。倒序找最后一句和选择 `mock-1` 都由 Mock 完成。
+2. **传入整段对话。** 测试里的 `orderChatRequest` 先校验 4.2 的请求。`Chat` 调用一次 `Complete`，将上下文、四条消息和 `nil` 模型名原样交给 Mock。第 5 课起还会传入默认生成参数。倒序找最后一句和选择 `mock-1` 都由 Mock 完成。
 3. **测量调用耗时。** 调用前记录 `time.Now()`，返回后用 `time.Since(started).Milliseconds()` 取经过的整毫秒数。本地 Mock 不到一毫秒时结果为 0。测试另用 `testing/synctest` 的虚拟时钟，让替换的 Provider 等待 37 毫秒，检查服务是否真的计时。
 4. **区分成功和失败。** 出错时直接返回空的 `ChatResponse` 和原错误。成功时把 `ProviderResult` 的正文、实际模型名和两个用量指针放进响应，保留未知与零的区别。服务补上耗时，并用 Go 标准库的 `crypto/rand.Text()` 生成随机字符串作为 `run_id`。本课只要求编号非空、重复请求能区分，无需额外引入 UUID 依赖。
 
