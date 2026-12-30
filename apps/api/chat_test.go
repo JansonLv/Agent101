@@ -10,10 +10,10 @@ import (
 
 func TestChatRequestHistory(t *testing.T) {
 	const body = `{"messages":[
-		{"role":"system","content":"只依据原文作答。"},
-		{"role":"user","content":"订单接口会移除哪个字段？"},
-		{"role":"assistant","content":"buyer_name"},
-		{"role":"user","content":" 那订单导出会受影响吗？\n"}
+		{"role":"system","content":"请用中文简短回复。"},
+		{"role":"user","content":"你好"},
+		{"role":"assistant","content":"你好！"},
+		{"role":"user","content":" 再见\n"}
 	]}`
 	var req ChatRequest
 	if err := json.Unmarshal([]byte(body), &req); err != nil {
@@ -23,10 +23,10 @@ func TestChatRequestHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ChatMessage{
-		{Role: "system", Content: "只依据原文作答。"},
-		{Role: "user", Content: "订单接口会移除哪个字段？"},
-		{Role: "assistant", Content: "buyer_name"},
-		{Role: "user", Content: " 那订单导出会受影响吗？\n"},
+		{Role: "system", Content: "请用中文简短回复。"},
+		{Role: "user", Content: "你好"},
+		{Role: "assistant", Content: "你好！"},
+		{Role: "user", Content: " 再见\n"},
 	}
 	if !slices.Equal(req.Messages, want) || req.Model != nil {
 		t.Fatalf("unexpected request: %+v", req)
@@ -101,7 +101,7 @@ func TestChatResponseJSON(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := ProviderResult{
-				Text: "公告未列出受影响的调用方。", Model: "demo-a",
+				Text: "再见，祝你愉快！", Model: "demo-a",
 				InputTokens: tc.input, OutputTokens: tc.output,
 			}
 			resp := ChatResponse{
@@ -119,7 +119,7 @@ func TestChatResponseJSON(t *testing.T) {
 			}
 			want := map[string]any{
 				"run_id":        "run-demo-01",
-				"text":          "公告未列出受影响的调用方。",
+				"text":          "再见，祝你愉快！",
 				"model":         "demo-a",
 				"input_tokens":  tc.wantInput,
 				"output_tokens": tc.wantOutput,

@@ -8,9 +8,35 @@ import (
 	"testing"
 )
 
+// 第 5 课用同一条消息检查生成参数、完整回复和流式回复。
+func introRequest(t *testing.T, model *string) ChatRequest {
+	t.Helper()
+	req := ChatRequest{
+		Messages: []ChatMessage{{Role: RoleUser, Content: "请用一句话介绍自己"}},
+		Model:    model,
+	}
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+// 多轮用例还要检查适配器是否按顺序转发了最后一条消息之前的对话。
+func introWithHistory(t *testing.T) ChatRequest {
+	t.Helper()
+	req := introRequest(t, nil)
+	req.Messages = []ChatMessage{
+		{Role: RoleSystem, Content: "请用中文回答。"},
+		{Role: RoleUser, Content: "你能做什么？"},
+		{Role: RoleAssistant, Content: "我能帮你整理笔记。"},
+		req.Messages[0],
+	}
+	return req
+}
+
 func TestGenerationForwarding(t *testing.T) {
-	const wantText = "Mock 回复：我收到了『那订单导出会受影响吗？』"
-	req := orderChatRequest(t, nil)
+	const wantText = "Mock 回复：我收到了『请用一句话介绍自己』"
+	req := introRequest(t, nil)
 	messages, err := json.Marshal(req.Messages)
 	if err != nil {
 		t.Fatal(err)
@@ -21,7 +47,7 @@ func TestGenerationForwarding(t *testing.T) {
 	}{
 		{"old request", "", GenerationConfig{Temperature: 0.2, TopP: 1, MaxOutputTokens: 512}},
 		{"empty object", `,"generation":{}`, GenerationConfig{Temperature: 0.2, TopP: 1, MaxOutputTokens: 512}},
-		{"order follow-up", `,"generation":{"max_output_tokens":128}`, GenerationConfig{Temperature: 0.2, TopP: 1, MaxOutputTokens: 128}},
+		{"self introduction", `,"generation":{"max_output_tokens":128}`, GenerationConfig{Temperature: 0.2, TopP: 1, MaxOutputTokens: 128}},
 		{"zero temperature", `,"model":null,"generation":{"temperature":0}`, GenerationConfig{Temperature: 0, TopP: 1, MaxOutputTokens: 512}},
 		{"lower bounds", `,"generation":{"temperature":0,"top_p":0.01,"max_output_tokens":1}`, GenerationConfig{Temperature: 0, TopP: 0.01, MaxOutputTokens: 1}},
 		{"upper bounds", `,"generation":{"temperature":2,"top_p":1,"max_output_tokens":8192}`, GenerationConfig{Temperature: 2, TopP: 1, MaxOutputTokens: 8192}},
@@ -30,9 +56,9 @@ func TestGenerationForwarding(t *testing.T) {
 			provider := &recordingChatProvider{complete: MockProvider{}.Complete}
 			body := `{"messages":` + string(messages) + tc.extra + "}"
 			data := postChat(t, newHandlerWithProvider("test", provider), body, http.StatusOK)
-			checkChatResponse(t, data, wantText, 11, 25)
+			checkChatResponse(t, data, wantText, 9, 23)
 			if provider.calls != 1 || provider.ctx != t.Context() || provider.model != nil || !slices.Equal(provider.messages, req.Messages) {
-				t.Fatal("expected one Complete call with unchanged context, model and four messages")
+				t.Fatal("expected one Complete call with unchanged context, model and messages")
 			}
 			if provider.generation != tc.want {
 				t.Fatalf("Complete generation = %+v, want %+v", provider.generation, tc.want)

@@ -15,11 +15,11 @@ func (exampleProvider) Complete(ctx context.Context, _ []ChatMessage, _ *string,
 	if err := ctx.Err(); err != nil {
 		return ProviderResult{}, err
 	}
-	return ProviderResult{Text: "公告未列出受影响的调用方。", Model: "demo-a"}, nil
+	return ProviderResult{Text: "再见，祝你愉快！", Model: "demo-a"}, nil
 }
 
 func (exampleProvider) Stream(ctx context.Context, _ []ChatMessage, _ *string, _ GenerationConfig, emit func(string) error) error {
-	for _, delta := range []string{"公告未列出", "受影响的调用方。"} {
+	for _, delta := range []string{"再见，", "祝你愉快！"} {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -33,10 +33,10 @@ func (exampleProvider) Stream(ctx context.Context, _ []ChatMessage, _ *string, _
 func TestModelProvider(t *testing.T) {
 	var provider ModelProvider = exampleProvider{}
 	req := ChatRequest{Messages: []ChatMessage{
-		{Role: RoleSystem, Content: "只依据原文作答。"},
-		{Role: RoleUser, Content: "订单接口会移除哪个字段？"},
-		{Role: RoleAssistant, Content: "buyer_name"},
-		{Role: RoleUser, Content: " 那订单导出会受影响吗？\n"},
+		{Role: RoleSystem, Content: "请用中文简短回复。"},
+		{Role: RoleUser, Content: "你好"},
+		{Role: RoleAssistant, Content: "你好！"},
+		{Role: RoleUser, Content: " 再见\n"},
 	}}
 
 	t.Run("complete and stream", func(t *testing.T) {
@@ -44,7 +44,7 @@ func TestModelProvider(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := ProviderResult{Text: "公告未列出受影响的调用方。", Model: "demo-a"}
+		want := ProviderResult{Text: "再见，祝你愉快！", Model: "demo-a"}
 		if result != want {
 			t.Fatalf("Complete() = %+v, want %+v", result, want)
 		}
@@ -57,7 +57,7 @@ func TestModelProvider(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(deltas, []string{"公告未列出", "受影响的调用方。"}) || strings.Join(deltas, "") != result.Text {
+		if !slices.Equal(deltas, []string{"再见，", "祝你愉快！"}) || strings.Join(deltas, "") != result.Text {
 			t.Errorf("unexpected stream deltas: %q", deltas)
 		}
 	})

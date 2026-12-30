@@ -31,14 +31,14 @@ func (*recordingChatProvider) Stream(context.Context, []ChatMessage, *string, Ge
 	panic("ChatService.Chat unexpectedly called Stream")
 }
 
-func orderChatRequest(t *testing.T, model *string) ChatRequest {
+func greetingRequest(t *testing.T, model *string) ChatRequest {
 	t.Helper()
 	req := ChatRequest{
 		Messages: []ChatMessage{
-			{Role: RoleSystem, Content: "只依据原文作答，缺少的信息请明确说明。"},
-			{Role: RoleUser, Content: "订单接口将在下月移除 buyer_name 字段。请用一句话概括变更，并说明影响哪些调用方。"},
-			{Role: RoleAssistant, Content: "订单接口下月将移除 buyer_name 字段，公告未列出受影响的调用方。"},
-			{Role: RoleUser, Content: "那订单导出会受影响吗？"},
+			{Role: RoleSystem, Content: "请用中文简短回复。"},
+			{Role: RoleUser, Content: "你好"},
+			{Role: RoleAssistant, Content: "你好！"},
+			{Role: RoleUser, Content: "再见"},
 		},
 		Model: model,
 	}
@@ -49,7 +49,7 @@ func orderChatRequest(t *testing.T, model *string) ChatRequest {
 }
 
 func TestChatServiceMock(t *testing.T) {
-	req := orderChatRequest(t, nil)
+	req := greetingRequest(t, nil)
 	wantMessages := slices.Clone(req.Messages)
 	provider := &recordingChatProvider{complete: MockProvider{}.Complete}
 	service := NewChatService(provider)
@@ -68,11 +68,11 @@ func TestChatServiceMock(t *testing.T) {
 		if provider.ctx != t.Context() || !slices.Equal(provider.messages, wantMessages) {
 			t.Fatal("Mock did not receive the original context and messages")
 		}
-		if got.Text != "Mock 回复：我收到了『那订单导出会受影响吗？』" || got.Model != "mock-1" {
+		if got.Text != "Mock 回复：我收到了『再见』" || got.Model != "mock-1" {
 			t.Errorf("unexpected reply: %q (%s)", got.Text, got.Model)
 		}
-		if got.InputTokens == nil || *got.InputTokens != 11 || got.OutputTokens == nil || *got.OutputTokens != 25 {
-			t.Error("expected simulated input/output usage of 11/25")
+		if got.InputTokens == nil || *got.InputTokens != 2 || got.OutputTokens == nil || *got.OutputTokens != 16 {
+			t.Error("expected simulated input/output usage of 2/16")
 		}
 		if got.RunID == "" || got.RunID == previousID || got.LatencyMS < 0 {
 			t.Errorf("run_id = %q, previous = %q, latency_ms = %d", got.RunID, previousID, got.LatencyMS)
@@ -85,7 +85,7 @@ func TestChatServiceMock(t *testing.T) {
 func TestChatServiceProvider(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		req := orderChatRequest(t, new("requested-model"))
+		req := greetingRequest(t, new("requested-model"))
 		wantMessages := slices.Clone(req.Messages)
 		provider := &recordingChatProvider{
 			complete: func(ctx context.Context, messages []ChatMessage, model *string, generation GenerationConfig) (ProviderResult, error) {
@@ -105,7 +105,7 @@ func TestChatServiceProvider(t *testing.T) {
 		if provider.model == nil || *provider.model != "requested-model" {
 			t.Fatal("requested model was not forwarded")
 		}
-		if got.Text != "公告未列出受影响的调用方。" || got.Model != "demo-a" {
+		if got.Text != "再见，祝你愉快！" || got.Model != "demo-a" {
 			t.Errorf("unexpected provider reply: %q (%s)", got.Text, got.Model)
 		}
 		if got.LatencyMS != 37 {
@@ -132,7 +132,7 @@ func TestChatServiceProviderError(t *testing.T) {
 			return ProviderResult{Text: "未完成的回答"}, wantErr
 		},
 	}
-	got, err := NewChatService(provider).Chat(t.Context(), orderChatRequest(t, nil))
+	got, err := NewChatService(provider).Chat(t.Context(), greetingRequest(t, nil))
 	if !errors.Is(err, wantErr) || got != (ChatResponse{}) || provider.calls != 1 {
 		t.Errorf("got response %+v, error %v, Complete calls %d", got, err, provider.calls)
 	}

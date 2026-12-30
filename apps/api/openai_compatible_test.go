@@ -28,7 +28,7 @@ func openAISettings(baseURL string) Settings {
 func TestOpenAICompleteRequest(t *testing.T) {
 	const reply = `{
 		"model":"demo-a-v2",
-		"choices":[{"message":{"role":"assistant","content":"公告未说明订单导出是否依赖 buyer_name，暂时无法判断。"}}],
+		"choices":[{"message":{"role":"assistant","content":"我是一个能帮你整理笔记的 AI 助手。"}}],
 		"usage":{"prompt_tokens":80,"completion_tokens":24}
 	}`
 	for _, tc := range []struct {
@@ -42,7 +42,7 @@ func TestOpenAICompleteRequest(t *testing.T) {
 		{"zero temperature", "/v1/", nil, "demo-a", GenerationConfig{Temperature: 0, TopP: 0.75, MaxOutputTokens: 64}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := orderChatRequest(t, tc.model)
+			req := introRequest(t, tc.model)
 			var messages []any
 			for _, m := range req.Messages {
 				messages = append(messages, map[string]any{"role": m.Role, "content": m.Content})
@@ -79,7 +79,7 @@ func TestOpenAICompleteRequest(t *testing.T) {
 			if err != nil || calls.Load() != 1 {
 				t.Fatalf("Complete: error=%v, requests=%d", err, calls.Load())
 			}
-			if got.Text != "公告未说明订单导出是否依赖 buyer_name，暂时无法判断。" || got.Model != "demo-a-v2" ||
+			if got.Text != "我是一个能帮你整理笔记的 AI 助手。" || got.Model != "demo-a-v2" ||
 				got.InputTokens == nil || *got.InputTokens != 80 || got.OutputTokens == nil || *got.OutputTokens != 24 {
 				t.Fatalf("unexpected result: %+v", got)
 			}
@@ -107,7 +107,7 @@ func TestOpenAICompleteResult(t *testing.T) {
 				io.WriteString(w, "{"+choices+tc.extra+"}")
 			}))
 			defer server.Close()
-			req := orderChatRequest(t, tc.model)
+			req := introRequest(t, tc.model)
 			provider := NewOpenAICompatibleProvider(openAISettings(server.URL + "/v1"))
 			got, err := provider.Complete(t.Context(), req.Messages, req.Model, req.generationConfig())
 			want := ProviderResult{Text: " 第一条\n", Model: tc.wantModel, InputTokens: tc.input, OutputTokens: tc.output}
@@ -156,7 +156,7 @@ func TestOpenAICompleteUpstreamErrors(t *testing.T) {
 				io.WriteString(w, tc.body)
 			}))
 			defer server.Close()
-			req := orderChatRequest(t, nil)
+			req := introRequest(t, nil)
 			provider := NewOpenAICompatibleProvider(openAISettings(server.URL + "/v1"))
 			result, err := provider.Complete(t.Context(), req.Messages, nil, req.generationConfig())
 			checkCompleteError(t, result, err, tc.code)
@@ -206,7 +206,7 @@ func TestOpenAICompleteTransport(t *testing.T) {
 				settings := openAISettings("http://127.0.0.1/v1")
 				settings.Timeout = providerTimeout
 				provider := NewOpenAICompatibleProvider(settings)
-				req := orderChatRequest(t, nil)
+				req := introRequest(t, nil)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				if tc.wantCalls == 0 {
@@ -267,7 +267,7 @@ func TestOpenAICompleteCancelOnResponse(t *testing.T) {
 		cancel()
 		return &http.Response{StatusCode: http.StatusTooManyRequests, Body: body}, nil
 	})
-	req := orderChatRequest(t, nil)
+	req := introRequest(t, nil)
 	result, err := provider.Complete(ctx, req.Messages, nil, req.generationConfig())
 	if !body.closed || err != context.Canceled || result != (ProviderResult{}) {
 		t.Fatalf("closed=%t, result=%+v, err=%v", body.closed, result, err)
@@ -294,7 +294,7 @@ func TestOpenAICompleteResponseBody(t *testing.T) {
 			setOpenAITransport(t, provider, func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: tc.status, Body: body}, nil
 			})
-			req := orderChatRequest(t, nil)
+			req := introRequest(t, nil)
 			result, err := provider.Complete(t.Context(), req.Messages, nil, req.generationConfig())
 			if !body.closed {
 				t.Error("response body was not closed")

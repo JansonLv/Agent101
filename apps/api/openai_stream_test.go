@@ -18,15 +18,24 @@ import (
 )
 
 const (
-	firstOrderDelta  = "公告未说明订单导出"
-	secondOrderDelta = "是否依赖 buyer_name，暂时无法判断。"
-	firstOrderEvent  = `data: {"choices":[{"delta":{"content":"公告未说明订单导出"}}]}` + "\n\n"
-	secondOrderEvent = `data: {"choices":[{"delta":{"content":"是否依赖 buyer_name，暂时无法判断。"}}]}` + "\n\n"
+	firstIntroDelta  = "我是一个"
+	secondIntroDelta = "能帮你整理笔记的 AI 助手。"
+	firstIntroEvent  = `data: {"choices":[{"delta":{"content":"我是一个"}}]}` + "\n\n"
+	secondIntroEvent = `data: {"choices":[{"delta":{"content":"能帮你整理笔记的 AI 助手。"}}]}` + "\n\n"
 	streamDone       = "data: [DONE]\n\n"
 )
 
 func TestOpenAIStreamDelivery(t *testing.T) {
-	req := orderChatRequest(t, nil)
+	t.Run("self introduction", func(t *testing.T) {
+		checkOpenAIStreamDelivery(t, introRequest(t, nil))
+	})
+	t.Run("with history", func(t *testing.T) {
+		checkOpenAIStreamDelivery(t, introWithHistory(t))
+	})
+}
+
+func checkOpenAIStreamDelivery(t *testing.T, req ChatRequest) {
+	t.Helper()
 	generation := GenerationConfig{Temperature: 0.2, TopP: 1, MaxOutputTokens: 128}
 	var messages []any
 	for _, m := range req.Messages {
@@ -57,7 +66,7 @@ func TestOpenAIStreamDelivery(t *testing.T) {
 
 data: {"choices":[{"delta":{"role":"assistant"}}]}
 
-`+firstOrderEvent)
+`+firstIntroEvent)
 		if err := flusher.Flush(); err != nil {
 			t.Error(err)
 			return
@@ -65,7 +74,7 @@ data: {"choices":[{"delta":{"role":"assistant"}}]}
 		// 没有收到首段回调就不发第二段，防止整份缓存也能通过。
 		select {
 		case delta := <-firstReceived:
-			if delta != firstOrderDelta {
+			if delta != firstIntroDelta {
 				t.Errorf("first delta = %q", delta)
 				return
 			}
@@ -75,7 +84,7 @@ data: {"choices":[{"delta":{"role":"assistant"}}]}
 			return
 		}
 
-		io.WriteString(w, `data: {"choices":[]}`+"\n\n"+secondOrderEvent+streamDone+
+		io.WriteString(w, `data: {"choices":[]}`+"\n\n"+secondIntroEvent+streamDone+
 			`data: {"choices":[{"delta":{"content":"不应收到"}}]}`+"\n\n")
 		if err := flusher.Flush(); err != nil {
 			t.Error(err)
@@ -104,8 +113,8 @@ data: {"choices":[{"delta":{"role":"assistant"}}]}
 	if err != nil || calls.Load() != 1 {
 		t.Fatalf("Stream error = %v, requests = %d", err, calls.Load())
 	}
-	if !slices.Equal(deltas, []string{firstOrderDelta, secondOrderDelta}) ||
-		strings.Join(deltas, "") != "公告未说明订单导出是否依赖 buyer_name，暂时无法判断。" {
+	if !slices.Equal(deltas, []string{firstIntroDelta, secondIntroDelta}) ||
+		strings.Join(deltas, "") != "我是一个能帮你整理笔记的 AI 助手。" {
 		t.Errorf("unexpected deltas: %q", deltas)
 	}
 	t.Logf("requests=%d, deltas=%q", calls.Load(), deltas)
@@ -132,7 +141,7 @@ data: {"choices":[{"delta":{"content":" 继续\n"}}]}
 	firstOnly := `data: {"choices":[{"delta":{"content":"第一项"}},{"delta":42}]}` + "\n\n"
 	badFirst := `data: {"choices":[{"delta":42},{"delta":{"content":"第二项"}}]}` + "\n\n"
 	badFrame := `data: {"secret":"` + testAPIKey + `"` + "\n\n"
-	disconnected := io.MultiReader(strings.NewReader(firstOrderEvent), iotest.ErrReader(errors.New(testAPIKey)))
+	disconnected := io.MultiReader(strings.NewReader(firstIntroEvent), iotest.ErrReader(errors.New(testAPIKey)))
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -143,11 +152,11 @@ data: {"choices":[{"delta":{"content":" 继续\n"}}]}
 		{"control frames and whitespace", 200, byteByByte, []string{"  ", " 继续\n"}, ""},
 		{"only first choice matters", 200, strings.NewReader(firstOnly + streamDone), []string{"第一项"}, ""},
 		{"invalid first delta", 200, strings.NewReader(badFirst + streamDone), nil, "invalid_provider_response"},
-		{"clean EOF", 200, strings.NewReader(strings.TrimRight(firstOrderEvent, "\n")), []string{firstOrderDelta}, ""},
-		{"HTTP failure", 429, strings.NewReader(firstOrderEvent + testAPIKey), nil, "provider_http_error"},
-		{"bad JSON", 200, strings.NewReader(badFrame + secondOrderEvent), nil, "invalid_provider_response"},
-		{"bad JSON after text", 200, strings.NewReader(firstOrderEvent + badFrame + secondOrderEvent), []string{firstOrderDelta}, "invalid_provider_response"},
-		{"connection lost", 200, disconnected, []string{firstOrderDelta}, "provider_network_error"},
+		{"clean EOF", 200, strings.NewReader(strings.TrimRight(firstIntroEvent, "\n")), []string{firstIntroDelta}, ""},
+		{"HTTP failure", 429, strings.NewReader(firstIntroEvent + testAPIKey), nil, "provider_http_error"},
+		{"bad JSON", 200, strings.NewReader(badFrame + secondIntroEvent), nil, "invalid_provider_response"},
+		{"bad JSON after text", 200, strings.NewReader(firstIntroEvent + badFrame + secondIntroEvent), []string{firstIntroDelta}, "invalid_provider_response"},
+		{"connection lost", 200, disconnected, []string{firstIntroDelta}, "provider_network_error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := &trackedBody{Reader: tc.reader}
@@ -157,7 +166,7 @@ data: {"choices":[{"delta":{"content":" 继续\n"}}]}
 				requests++
 				return &http.Response{StatusCode: tc.status, Body: body}, nil
 			})
-			req := orderChatRequest(t, nil)
+			req := introRequest(t, nil)
 			var deltas []string
 			err := provider.Stream(t.Context(), req.Messages, nil, req.generationConfig(), func(text string) error {
 				deltas = append(deltas, text)
@@ -200,19 +209,19 @@ func TestOpenAIStreamStops(t *testing.T) {
 				cancel()
 			}
 			// 分两次提供正文。除了回调次数，还能检查是否多读了下一段。
-			rest := strings.NewReader(secondOrderEvent + streamDone)
-			body := &trackedBody{Reader: io.MultiReader(strings.NewReader(firstOrderEvent), rest)}
+			rest := strings.NewReader(secondIntroEvent + streamDone)
+			body := &trackedBody{Reader: io.MultiReader(strings.NewReader(firstIntroEvent), rest)}
 			requests := 0
 			provider := NewOpenAICompatibleProvider(openAISettings("http://127.0.0.1/v1"))
 			setOpenAITransport(t, provider, func(*http.Request) (*http.Response, error) {
 				requests++
 				return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 			})
-			req := orderChatRequest(t, nil)
+			req := introRequest(t, nil)
 			calls := 0
 			err := provider.Stream(ctx, req.Messages, nil, req.generationConfig(), func(text string) error {
 				calls++
-				if text != firstOrderDelta {
+				if text != firstIntroDelta {
 					t.Errorf("unexpected delta %q", text)
 				}
 				if tc.wantErr == writeErr {
@@ -227,7 +236,7 @@ func TestOpenAIStreamStops(t *testing.T) {
 			if requests > 0 && !body.closed {
 				t.Error("response body was not closed")
 			}
-			if rest.Len() != len(secondOrderEvent+streamDone) {
+			if rest.Len() != len(secondIntroEvent+streamDone) {
 				t.Error("continued reading after stop")
 			}
 			t.Logf("err=%v, requests=%d, callbacks=%d, closed=%t", err, requests, calls, body.closed)
@@ -266,10 +275,10 @@ func TestOpenAIStreamReadDeadline(t *testing.T) {
 				provider := NewOpenAICompatibleProvider(settings)
 				body := &trackedBody{}
 				setOpenAITransport(t, provider, func(r *http.Request) (*http.Response, error) {
-					body.Reader = io.MultiReader(strings.NewReader(firstOrderEvent), stalledStream{r.Context()})
+					body.Reader = io.MultiReader(strings.NewReader(firstIntroEvent), stalledStream{r.Context()})
 					return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 				})
-				req := orderChatRequest(t, nil)
+				req := introRequest(t, nil)
 				calls := 0
 				start := time.Now()
 				err := provider.Stream(ctx, req.Messages, nil, req.generationConfig(), func(string) error {

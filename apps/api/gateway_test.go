@@ -35,9 +35,9 @@ func TestGatewayMock(t *testing.T) {
 	// 创建后再改环境变量，健康检查和聊天都应沿用启动时的选择。
 	t.Setenv("MODEL_PROVIDER", "openai_compatible")
 	checkHealth(t, handler, "mock")
-	body := orderChatBody(t, orderChatRequest(t, nil).Messages)
+	body := chatBodyWithLimit(t, introRequest(t, nil).Messages)
 	data := postChat(t, handler, body, http.StatusOK)
-	checkChatResponse(t, data, "Mock 回复：我收到了『那订单导出会受影响吗？』", 11, 25)
+	checkChatResponse(t, data, "Mock 回复：我收到了『请用一句话介绍自己』", 9, 23)
 	t.Logf("mock: %s", data)
 }
 
@@ -67,23 +67,26 @@ func TestGatewayRejectsInvalidInput(t *testing.T) {
 }
 
 func TestGatewayOpenAICompatible(t *testing.T) {
-	const answer = "公告未说明订单导出是否依赖 buyer_name，暂时无法判断。"
+	const answer = "我是一个能帮你整理笔记的 AI 助手。"
 	const reply = `{"model":"demo-a-v2","choices":[{"message":{"role":"assistant","content":"` + answer + `"}}]`
-	req := orderChatRequest(t, nil)
-	body := orderChatBody(t, req.Messages)
+	single := introRequest(t, nil).Messages
+	history := introWithHistory(t).Messages
 	for _, tc := range []struct {
 		name          string
+		messages      []ChatMessage
 		status        int
 		response      string
 		input, output any
 	}{
-		{"order", 200, reply + `,"usage":{"prompt_tokens":80,"completion_tokens":24}}`, 80.0, 24.0},
-		{"no usage", 200, reply + `}`, nil, nil},
-		{"zero input", 200, reply + `,"usage":{"prompt_tokens":0}}`, 0.0, nil},
-		{"zero output", 200, reply + `,"usage":{"completion_tokens":0}}`, nil, 0.0},
-		{"rate limited", 429, privateUpstreamBody + testAPIKey, nil, nil},
+		{"self introduction", single, 200, reply + `,"usage":{"prompt_tokens":80,"completion_tokens":24}}`, 80.0, 24.0},
+		{"with history", history, 200, reply + `,"usage":{"prompt_tokens":80,"completion_tokens":24}}`, 80.0, 24.0},
+		{"no usage", single, 200, reply + `}`, nil, nil},
+		{"zero input", single, 200, reply + `,"usage":{"prompt_tokens":0}}`, 0.0, nil},
+		{"zero output", single, 200, reply + `,"usage":{"completion_tokens":0}}`, nil, 0.0},
+		{"rate limited", single, 429, privateUpstreamBody + testAPIKey, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			body := chatBodyWithLimit(t, tc.messages)
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
@@ -97,8 +100,8 @@ func TestGatewayOpenAICompatible(t *testing.T) {
 					Stream    *bool         `json:"stream"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model != "demo-a" ||
-					!slices.Equal(payload.Messages, req.Messages) || payload.MaxTokens != 128 || payload.Stream == nil || *payload.Stream {
-					t.Error("expected four order messages, demo-a, max_tokens=128 and stream=false")
+					!slices.Equal(payload.Messages, tc.messages) || payload.MaxTokens != 128 || payload.Stream == nil || *payload.Stream {
+					t.Error("expected original messages, demo-a, max_tokens=128 and stream=false")
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.status)

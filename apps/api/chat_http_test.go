@@ -50,15 +50,15 @@ func TestChatHTTPMock(t *testing.T) {
 	checkChatResponse(t, data, "Mock 回复：我收到了『再见』", 2, 16)
 }
 
-func TestChatHTTPOrder(t *testing.T) {
-	req := orderChatRequest(t, nil)
+func TestChatHTTPHistory(t *testing.T) {
+	req := greetingRequest(t, nil)
 	body, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	provider := &recordingChatProvider{complete: MockProvider{}.Complete}
 	data := postChat(t, newHandlerWithProvider("test", provider), string(body), http.StatusOK)
-	checkChatResponse(t, data, "Mock 回复：我收到了『那订单导出会受影响吗？』", 11, 25)
+	checkChatResponse(t, data, "Mock 回复：我收到了『再见』", 2, 16)
 	if provider.calls != 1 || provider.ctx != t.Context() || !slices.Equal(provider.messages, req.Messages) || provider.model != nil {
 		t.Fatalf("expected one Complete call with the request context, all messages and nil model, got %d calls and %+v", provider.calls, provider.messages)
 	}
@@ -105,7 +105,7 @@ func checkInvalidChatRequest(t *testing.T, body, field string) {
 
 const privateUpstreamBody = "private-upstream-response"
 
-func orderChatBody(t *testing.T, messages []ChatMessage) string {
+func chatBodyWithLimit(t *testing.T, messages []ChatMessage) string {
 	t.Helper()
 	data, err := json.Marshal(messages)
 	if err != nil {
@@ -123,11 +123,11 @@ func captureChatLogs(t *testing.T) *bytes.Buffer {
 	return &logs
 }
 
-// 通过真实的 Gin 路由发送 5.2 的订单追问，捕获这一次请求的响应和日志。
+// 通过 Gin 路由发送第 5 课的自我介绍请求，捕获这一次请求的响应和日志。
 func postFailingChat(t *testing.T, failure error, status int) (map[string]string, string) {
 	t.Helper()
-	req := orderChatRequest(t, nil)
-	body := orderChatBody(t, req.Messages)
+	req := introRequest(t, nil)
+	body := chatBodyWithLimit(t, req.Messages)
 	provider := &recordingChatProvider{
 		complete: func(context.Context, []ChatMessage, *string, GenerationConfig) (ProviderResult, error) {
 			return ProviderResult{}, failure
@@ -136,7 +136,7 @@ func postFailingChat(t *testing.T, failure error, status int) (map[string]string
 	logs := captureChatLogs(t)
 	data := postChat(t, newHandlerWithProvider("test", provider), body, status)
 	if provider.calls != 1 || !slices.Equal(provider.messages, req.Messages) || provider.generation.MaxOutputTokens != 128 {
-		t.Fatalf("expected one call with the order messages and limit 128, got %d calls, generation=%+v", provider.calls, provider.generation)
+		t.Fatalf("expected one call with the original messages and limit 128, got %d calls, generation=%+v", provider.calls, provider.generation)
 	}
 	for _, private := range []string{testAPIKey, privateUpstreamBody, "internal details"} {
 		if bytes.Contains(data, []byte(private)) || strings.Contains(logs.String(), private) {
