@@ -2,15 +2,31 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
+func testMockHandler(t *testing.T) http.Handler {
+	t.Helper()
+	setupSettings(t, "")
+	handler, err := newHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler
+}
+
 func TestHealth(t *testing.T) {
+	checkHealth(t, testMockHandler(t), "mock")
+}
+
+func checkHealth(t *testing.T, handler http.Handler, provider string) {
+	t.Helper()
 	response := httptest.NewRecorder()
-	newHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/health", nil))
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/health", nil))
 
 	if response.Code != http.StatusOK {
 		t.Fatalf("GET /health: got %d, want 200", response.Code)
@@ -22,13 +38,13 @@ func TestHealth(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
 	}
-	if len(body) != 1 || body["status"] != "ok" {
-		t.Errorf(`got %s, want {"status":"ok"}`, response.Body)
+	if len(body) != 2 || body["status"] != "ok" || body["provider"] != provider {
+		t.Errorf(`got %s, want {"status":"ok","provider":%q}`, response.Body, provider)
 	}
 }
 
 func TestRouting(t *testing.T) {
-	handler := newHandler()
+	handler := testMockHandler(t)
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -39,8 +55,11 @@ func TestRouting(t *testing.T) {
 		{http.MethodGet, "/healthy", http.StatusNotFound},
 		{http.MethodGet, "/health/", http.StatusNotFound},
 		{http.MethodGet, "/docs/", http.StatusNotFound},
+		{http.MethodPost, "/v1/chat/", http.StatusNotFound},
+		{http.MethodGet, "/v1/chat/stream", http.StatusNotFound},
 		{http.MethodPost, "/health", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/docs", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/v1/chat", http.StatusMethodNotAllowed},
 	} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(tc.method, tc.path, nil))
@@ -53,8 +72,12 @@ func TestRouting(t *testing.T) {
 		wantBody := "404 page not found\n"
 		if tc.want == http.StatusMethodNotAllowed {
 			wantBody = "Method Not Allowed\n"
-			if got := response.Header().Get("Allow"); got != "GET, HEAD" {
-				t.Errorf("%s %s: Allow = %q, want GET, HEAD", tc.method, tc.path, got)
+			wantAllow := "GET, HEAD"
+			if tc.path == "/v1/chat" {
+				wantAllow = "POST"
+			}
+			if got := response.Header().Get("Allow"); got != wantAllow {
+				t.Errorf("%s %s: Allow = %q, want %q", tc.method, tc.path, got, wantAllow)
 			}
 		}
 		if got := response.Body.String(); got != wantBody {
@@ -67,21 +90,34 @@ func TestRouting(t *testing.T) {
 }
 
 func TestDocs(t *testing.T) {
-	response := httptest.NewRecorder()
-	newHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/docs", nil))
-
-	if response.Code != http.StatusOK {
-		t.Fatalf("GET /docs: got %d, want 200", response.Code)
+	server := httptest.NewServer(testMockHandler(t))
+	defer server.Close()
+	response, err := server.Client().Get(server.URL + "/docs")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, _, _ := strings.Cut(response.Header().Get("Content-Type"), ";"); got != "text/html" {
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /docs: got %d, want 200", response.StatusCode)
+	}
+	if got, _, _ := strings.Cut(response.Header.Get("Content-Type"), ";"); got != "text/html" {
 		t.Errorf("Content-Type = %q, want text/html", got)
 	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(body)
 	for _, want := range []string{
 		"Agent Platform API", "0.1.0", "GET /health", `href="/health"`,
+		`{"status":"ok","provider":"mock"}`, "openai_compatible",
 		"POST /v1/chat", "application/json", "messages", "Mock 回复：我收到了『再见』", "mock-1", "422",
+		"generation", "max_output_tokens", "temperature", "top_p", "502", "provider_timeout", "run_id",
 	} {
-		if !strings.Contains(response.Body.String(), want) {
+		if !strings.Contains(page, want) {
 			t.Errorf("GET /docs: missing %q", want)
 		}
 	}
+	t.Logf("GET /docs over loopback: HTTP %d", response.StatusCode)
 }

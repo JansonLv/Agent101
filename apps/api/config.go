@@ -42,20 +42,6 @@ func loadSettings() (Settings, error) {
 		APIKey:    strings.TrimSpace(value("MODEL_API_KEY", "")),
 		ModelName: value("MODEL_NAME", "mock-1"),
 	}
-	switch settings.Provider {
-	case "mock":
-		// 本地模拟无需地址和密钥。
-	case "openai_compatible":
-		if settings.BaseURL == "" {
-			return Settings{}, errors.New("MODEL_BASE_URL is required for openai_compatible")
-		}
-		if settings.APIKey == "" {
-			return Settings{}, errors.New("MODEL_API_KEY is required for openai_compatible")
-		}
-	default:
-		return Settings{}, errors.New("MODEL_PROVIDER must be mock or openai_compatible")
-	}
-
 	seconds, err := strconv.ParseFloat(value("MODEL_TIMEOUT_SECONDS", "30"), 64)
 	// 转换前检查纳秒范围，避免正小数被截成零或超过 time.Duration 上限。
 	ns := seconds * float64(time.Second)
@@ -63,5 +49,29 @@ func loadSettings() (Settings, error) {
 		return Settings{}, errors.New("MODEL_TIMEOUT_SECONDS must be a positive duration in seconds")
 	}
 	settings.Timeout = time.Duration(ns)
+	if err := settings.validate(); err != nil {
+		return Settings{}, err
+	}
 	return settings, nil
+}
+
+// 从环境加载和在 Go 中直接构造的配置使用同一组校验规则。
+func (s Settings) validate() error {
+	switch s.Provider {
+	case "mock":
+		// 本地模拟无需地址和密钥。
+	case "openai_compatible":
+		if strings.TrimSpace(s.BaseURL) == "" {
+			return errors.New("MODEL_BASE_URL is required for openai_compatible")
+		}
+		if strings.TrimSpace(s.APIKey) == "" {
+			return errors.New("MODEL_API_KEY is required for openai_compatible")
+		}
+	default:
+		return errors.New("MODEL_PROVIDER must be mock or openai_compatible")
+	}
+	if s.Timeout <= 0 {
+		return errors.New("MODEL_TIMEOUT_SECONDS must be a positive duration in seconds")
+	}
+	return nil
 }

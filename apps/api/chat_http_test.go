@@ -46,7 +46,7 @@ func checkChatResponse(t *testing.T, data []byte, wantText string, input, output
 
 func TestChatHTTPMock(t *testing.T) {
 	const body = `{"messages":[{"role":"user","content":"你好"},{"role":"user","content":"再见"}]}`
-	data := postChat(t, newHandler(), body, http.StatusOK)
+	data := postChat(t, testMockHandler(t), body, http.StatusOK)
 	checkChatResponse(t, data, "Mock 回复：我收到了『再见』", 2, 16)
 }
 
@@ -57,7 +57,7 @@ func TestChatHTTPOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &recordingChatProvider{complete: MockProvider{}.Complete}
-	data := postChat(t, newHandlerWithProvider(provider), string(body), http.StatusOK)
+	data := postChat(t, newHandlerWithProvider("test", provider), string(body), http.StatusOK)
 	checkChatResponse(t, data, "Mock 回复：我收到了『那订单导出会受影响吗？』", 11, 25)
 	if provider.calls != 1 || provider.ctx != t.Context() || !slices.Equal(provider.messages, req.Messages) || provider.model != nil {
 		t.Fatalf("expected one Complete call with the request context, all messages and nil model, got %d calls and %+v", provider.calls, provider.messages)
@@ -87,7 +87,7 @@ func TestChatHTTPInvalidRequest(t *testing.T) {
 func checkInvalidChatRequest(t *testing.T, body, field string) {
 	t.Helper()
 	provider := &recordingChatProvider{complete: MockProvider{}.Complete}
-	data := postChat(t, newHandlerWithProvider(provider), body, http.StatusUnprocessableEntity)
+	data := postChat(t, newHandlerWithProvider("test", provider), body, http.StatusUnprocessableEntity)
 	if provider.calls != 0 {
 		t.Errorf("Complete calls = %d, want 0", provider.calls)
 	}
@@ -105,25 +105,36 @@ func checkInvalidChatRequest(t *testing.T, body, field string) {
 
 const privateUpstreamBody = "private-upstream-response"
 
+func orderChatBody(t *testing.T, messages []ChatMessage) string {
+	t.Helper()
+	data, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return `{"messages":` + string(data) + `,"generation":{"max_output_tokens":128}}`
+}
+
+func captureChatLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	return &logs
+}
+
 // 通过真实的 Gin 路由发送 5.2 的订单追问，捕获这一次请求的响应和日志。
 func postFailingChat(t *testing.T, failure error, status int) (map[string]string, string) {
 	t.Helper()
 	req := orderChatRequest(t, nil)
-	messages, err := json.Marshal(req.Messages)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := `{"messages":` + string(messages) + `,"generation":{"max_output_tokens":128}}`
+	body := orderChatBody(t, req.Messages)
 	provider := &recordingChatProvider{
 		complete: func(context.Context, []ChatMessage, *string, GenerationConfig) (ProviderResult, error) {
 			return ProviderResult{}, failure
 		},
 	}
-	var logs bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-	data := postChat(t, newHandlerWithProvider(provider), body, status)
+	logs := captureChatLogs(t)
+	data := postChat(t, newHandlerWithProvider("test", provider), body, status)
 	if provider.calls != 1 || !slices.Equal(provider.messages, req.Messages) || provider.generation.MaxOutputTokens != 128 {
 		t.Fatalf("expected one call with the order messages and limit 128, got %d calls, generation=%+v", provider.calls, provider.generation)
 	}

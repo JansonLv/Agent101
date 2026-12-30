@@ -29,7 +29,7 @@ func TestGenerationForwarding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &recordingChatProvider{complete: MockProvider{}.Complete}
 			body := `{"messages":` + string(messages) + tc.extra + "}"
-			data := postChat(t, newHandlerWithProvider(provider), body, http.StatusOK)
+			data := postChat(t, newHandlerWithProvider("test", provider), body, http.StatusOK)
 			checkChatResponse(t, data, wantText, 11, 25)
 			if provider.calls != 1 || provider.ctx != t.Context() || provider.model != nil || !slices.Equal(provider.messages, req.Messages) {
 				t.Fatal("expected one Complete call with unchanged context, model and four messages")
@@ -48,7 +48,7 @@ func TestGenerationModelLength(t *testing.T) {
 		model := strings.Repeat("模", n)
 		body := `{"messages":[{"role":"user","content":"你好"}],"model":"` + model + `"}`
 		provider := &recordingChatProvider{complete: MockProvider{}.Complete}
-		postChat(t, newHandlerWithProvider(provider), body, http.StatusOK)
+		postChat(t, newHandlerWithProvider("test", provider), body, http.StatusOK)
 		if provider.calls != 1 || provider.model == nil || *provider.model != model {
 			t.Errorf("expected one call with the original %d-character model", n)
 		}

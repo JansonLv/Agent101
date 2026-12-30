@@ -8,15 +8,34 @@
 
 服务使用 Go 1.27.5 和 Gin v1.13.0。使用 asdf 时，可以在项目根目录运行 `asdf install golang`，安装 [.tool-versions](.tool-versions) 指定的 Go 版本。其他安装方式只需满足 [go.mod](apps/api/go.mod) 的 Go 版本要求。
 
-从项目根目录执行下面的命令。首次运行会下载依赖，无需配置模型密钥。
+从项目根目录启动。首次运行会下载依赖。下面的命令为本次启动指定本机 Mock，无需模型密钥。没有配置时也默认使用 Mock。
 
 ```sh
 cd apps/api
 go test ./...
-go run .
+MODEL_PROVIDER=mock go run .
 ```
 
-在另一个终端执行 `curl -i http://127.0.0.1:8000/health`，应收到 HTTP 200 和 `{"status":"ok"}`。这只检查本机 HTTP 服务能否响应。浏览器可打开[接口说明](http://127.0.0.1:8000/docs)，在启动服务的终端按 Ctrl+C 停止。
+在另一个终端先确认当前 Provider，再试发消息。
+
+```sh
+curl -i http://127.0.0.1:8000/health
+curl -i http://127.0.0.1:8000/v1/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"再见"}],"generation":{"max_output_tokens":128}}'
+```
+
+健康检查应返回 HTTP 200 和 `{"status":"ok","provider":"mock"}`。聊天响应的 `text` 应为“Mock 回复：我收到了『再见』”，`model` 为 `mock-1`。在浏览器打开[接口说明](http://127.0.0.1:8000/docs)可查看生成参数、用量和错误示例。按 Ctrl+C 停止服务。
+
+### 切换到 OpenAI 兼容服务
+
+服务启动时只读一次配置。进程环境变量优先于工作目录的可选 `.env`，未设置的项使用默认值。配置有误时服务在监听前退出。
+
+1. 在 `apps/api` 中参考 [`.env.example`](apps/api/.env.example) 编辑本机 `.env`。仅在文件不存在时从模板复制。不要提交密钥。
+2. 设置 `MODEL_PROVIDER=openai_compatible`、`MODEL_BASE_URL`、`MODEL_API_KEY` 和可用的 `MODEL_NAME`。基础地址按服务要求包含版本路径，例如 `https://models.example.com/v1`，适配器会追加 `/chat/completions`。`MODEL_TIMEOUT_SECONDS` 默认 30，允许正小数。
+3. 在 `apps/api` 运行 `go run .`，先检查 `/health` 中的 `provider` 是否为 `openai_compatible`。健康检查不会调用上游。确认后再发聊天请求，这会向配置的服务发送对话，可能产生费用。
+
+上游调用失败时，客户端会收到 HTTP 502，可用响应中的 `run_id` 查找同一次失败的日志。详细操作和验证范围见[第 5 课](docs/guide/01-llm-gateway/05-接入OpenAI兼容服务.md#510-任务-6-启动时选择模型服务)。
 
 ## 目录结构
 
