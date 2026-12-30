@@ -1,0 +1,15 @@
+title = "Agent 101"
+locale = "zh-CN"
+disableKinds = ["section", "taxonomy", "term", "RSS", "sitemap"]
+
+[[module.mounts]]
+source = "../../docs"
+target = "content"
+files = ["*.md", "**/*.md"]
+
+# 保留笔记里的 <details> 和 <summary>。
+[markup.goldmark.renderer]
+unsafe = true
+
+[markup.highlight]
+style = "github"

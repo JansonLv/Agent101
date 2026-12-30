@@ -1,0 +1,52 @@
+{{- define "page-title" -}}
+  {{- with .Fragments.Headings -}}{{ (index . 0).Title | plainify }}{{- else -}}{{ .File.ContentBaseName }}{{- end -}}
+{{- end -}}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ template "page-title" . }} · {{ site.Title }}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/reader.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">
+      <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 6C9 4 6 3.5 2 4v15c4-.5 7 0 10 2 3-2 6-2.5 10-2V4c-4-.5-7 0-10 2Zm0 0v15"/>
+      </svg>
+      {{ site.Title }}
+    </a>
+    <button aria-expanded="false" aria-controls="docs" onclick="this.ariaExpanded = this.ariaExpanded !== 'true'">文档目录</button>
+    <nav id="docs" aria-label="文档目录">
+      {{ $home := site.GetPage "/guide/README.md" }}
+      <a href="/" {{ if eq . $home }}aria-current="page"{{ end }}>{{ template "page-title" $home }}</a>
+      {{ $pages := sort site.RegularPages "File.Path" }}
+      {{ $chapter := "" }}
+      {{ range where $pages "Section" "guide" }}
+        {{ if ne . $home }}
+          {{ if ne $chapter .File.Dir }}
+            {{ $chapter = .File.Dir }}
+            <h2>{{ replace (title (replace (path.Base $chapter) "-" " ")) "Llm" "LLM" }}</h2>
+          {{ end }}
+          <a href="{{ .RelPermalink }}" {{ if eq . $ }}aria-current="page"{{ end }}>
+            <span>{{ substr .File.ContentBaseName 0 2 }}</span>
+            {{ with .Fragments.Headings }}{{ replaceRE "^第 [0-9]+ 课 · " "" (index . 0).Title }}{{ else }}{{ .File.ContentBaseName }}{{ end }}
+          </a>
+        {{ end }}
+      {{ end }}
+      <h2>项目资料</h2>
+      {{ range where $pages "Section" "ne" "guide" }}
+        <a href="{{ .RelPermalink }}" {{ if eq . $ }}aria-current="page"{{ end }}>{{ template "page-title" . }}</a>
+      {{ end }}
+    </nav>
+  </header>
+  <main>{{ .Content }}</main>
+  <aside>
+    <h2>本页目录</h2>
+    {{ .TableOfContents }}
+  </aside>
+  <script src="/reader.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{{- $href := .Destination -}}
+{{- $url := urls.Parse $href -}}
+{{- if and $url.Path (not $url.IsAbs) (not $url.Host) (not (hasPrefix $url.Path "/")) -}}
+  {{- $file := path.Join "docs" .Page.File.Dir $url.Path -}}
+  {{- if hasPrefix $file "docs/" -}}
+    {{- with site.GetPage (strings.TrimPrefix "docs" $file) -}}
+      {{- $href = cond (eq $file "docs/guide/README.md") "/" .RelPermalink -}}
+      {{- with $url.Fragment }}{{ $href = printf "%s#%s" $href . }}{{ end -}}
+    {{- end -}}
+  {{- else if not (hasPrefix $file "../") -}}
+    {{- /* 仓库内的源码链接交给本机编辑器，保留 #L21 这样的行号。 */ -}}
+    {{- $line := "" -}}
+    {{- if findRE "^L[0-9]+$" $url.Fragment }}{{ $line = printf ":%s" (strings.TrimPrefix "L" $url.Fragment) }}{{ end -}}
+    {{- $href = printf "vscode://file%s%s" (path.Join hugo.WorkingDir "../.." $file) $line | safeURL -}}
+  {{- end -}}
+{{- end -}}
+<a href="{{ $href }}"{{ if .Title }} title="{{ .Title }}"{{ else if hasPrefix $href "vscode:" }} title="在 VS Code 中打开"{{ end }}>{{ .Text }}</a>{{- "" -}}
