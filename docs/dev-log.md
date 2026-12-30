@@ -2,6 +2,14 @@
 
 [学习目录与进度](guide/README.md) · [记录原则](../AGENTS.md)
 
+## 2026-12-30 第 1 章第 5 课 · 任务 3 取得完整回答
+
+追踪订单请求的输出上限 128，确认它能从 Go 参数变成上游真正收到的字段。先写[本机假上游测试](../apps/api/openai_compatible_test.go)，首次运行因缺少 `NewOpenAICompatibleProvider` 编译失败。随后在 [OpenAICompatibleProvider](../apps/api/openai_compatible.go) 集中处理模型选择、字段转换、鉴权和 HTTP 状态。只向指定地址发送一次请求，避免重定向转发消息和密钥。
+
+补测发现，整体解码所有候选和用量时，第二条候选的不同格式会导致第一条回答也读不出来，输入用量格式异常也会丢掉有效的输出用量。改为只读取第一条正文，两项用量各自解析。还复现了收到 429 时调用方已经取消的情况，改为优先保留调用方错误并关闭响应体。
+
+[A5～A7](guide/01-llm-gateway/05-接入OpenAI兼容服务.md#57-任务-3-取得完整回答) 通过。假上游收到四条有序消息和 `max_tokens=128`，适配器从固定响应读出 `demo-a-v2` 和 80/24。连接失败与预取消在服务端都可能没有记录，用可控传输层分别测到 1 次和 0 次尝试。专项、全量回归、`go vet`、竞态检测和 10 轮隔离专项通过。服务仍固定使用 Mock，未调用真实模型。下一步用同一组消息验证流式回答的交付顺序和停止条件。
+
 ## 2026-12-30 第 1 章第 5 课 · 任务 2 传递生成参数
 
 用订单追问追踪输出上限 128。先在旧代码上运行 [TestGenerationInvalid](../apps/api/generation_test.go)，17 组异常输入中有 16 组意外返回 200，剩下的数字模型名虽返回 422，错误却没指出字段。随后在 [ChatRequest.UnmarshalJSON](../apps/api/chat.go) 中预填默认值，用指针区分缺项、显式零和 `null`。由 `Validate` 检查范围与模型名长度，再将确定的数值交给 [ModelProvider](../apps/api/provider.go)。

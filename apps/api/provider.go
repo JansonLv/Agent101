@@ -2,6 +2,16 @@ package main
 
 import "context"
 
+// ProviderError 只携带可公开的错误码和说明，避免暴露密钥或上游响应原文。
+type ProviderError struct {
+	Code    string
+	Message string
+}
+
+func (e *ProviderError) Error() string {
+	return e.Message
+}
+
 // ModelProvider 接收按对话顺序排列的消息。model 为 nil 表示未指定模型。
 // generation 已补齐默认值并通过校验，普通和流式调用使用相同的参数。
 // 实现应将 ctx 传给耗时操作，发现取消或超时后停止并返回 ctx.Err()。

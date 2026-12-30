@@ -2,7 +2,7 @@
 
 [学习目录](../README.md) · [上一课](04-用Provider隔离模型服务.md) · [原讲义](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-05-openai-compatible-provider.html)
 
-**进行中 · 任务 1、2 已通过。** [任务 2](#56-任务-2-传递生成参数)已确认上限 128 传到 Provider。下一步从[任务 3](#57-任务-3-取得完整回答)继续，查看模型服务会收到什么。每次只复制一个任务的「AI 开发指令」。看过代码、对照实测结果后再继续。六个开发任务都能用假数据完成，只有最后的真实联调需要密钥。
+**进行中 · 任务 1～3 已通过。** [任务 3](#57-任务-3-取得完整回答)已在本机假上游看到 `max_tokens=128`，并从固定响应中读出完整回答。下一步从[任务 4](#58-任务-4-逐段读取回答)继续，观察第一段文字何时到达。每次只复制一个任务的「AI 开发指令」。看过代码、对照实测结果后再继续。六个开发任务都能用假数据完成，只有最后的真实联调需要密钥。
 
 ## 5.1 需求背景
 
@@ -288,7 +288,7 @@ go vet ./...
 
 首次在旧代码上跑 17 组异常输入，16 组错误地返回 200，数字类型的模型名返回 422 但未指出字段。随后补测全零参数与重复的 `top_p`。最终专项、全量测试和 `go vet` 通过，专项在空环境、禁网的 macOS 沙箱中也连续通过 10 轮。
 
-本步已确认 `max_output_tokens=128` 传到了 Go 的 Provider 接口。Mock 不会按这个值截断回复。上游 HTTP 请求中是否出现 `max_tokens=128`，留到任务 3 验证。
+本步已确认 `max_output_tokens=128` 传到了 Go 的 Provider 接口。Mock 不会按这个值截断回复。上游 HTTP 请求中的 `max_tokens=128` 见[任务 3 的实测](#57-任务-3-取得完整回答)。
 
 ## 5.7 任务 3 取得完整回答
 
@@ -311,25 +311,38 @@ temperature=0.2、top_p=1、max_tokens=128、stream=false 和显式模型覆盖�
 回填任务 3，明确未调用真实模型，停在本任务。
 ```
 
-### 代码讲解（实现后对照）
+### 代码讲解
 
-先读测试服务收到的请求。比较 5.2 与 5.4，确认四条消息逐条相同，`generation` 这一层消失，128 到了顶层 `max_tokens`。再读 `openai_compatible.go` 中构造请求的函数。普通和流式调用共享这段转换，能防止两条路径选择了不同的模型或输出上限。
+先看 [TestOpenAICompleteRequest](../../../apps/api/openai_compatible_test.go)。假上游收到的是一份真正的 HTTP 请求。测试把请求体解码后，逐项比较四条订单消息和所有顶层字段。试着找一找，5.2 里的 128 换了什么名字？响应里的 24 又从哪里来？
 
-顺着 `Complete` 找到读取响应的顺序。Go 的 HTTP 客户端可能成功拿到一份状态为 429 的响应，因此要先看 HTTP 状态，再把成功响应当作候选回答解析。即使状态为 200，也要检查列表中有第一项、正文确实是字符串。让假上游返回 `{"choices":[]}`，检查代码能否安全退出。
+沿着 [openai_compatible.go](../../../apps/api/openai_compatible.go) 中的 `Complete` 读一遍。
 
-最后只删掉 `prompt_tokens`，将 `completion_tokens` 改为 0。对照 [ProviderResult](../../../apps/api/chat.go) 的两个 `*int`，应得到一个空指针和一个指向零的指针。
+1. `NewOpenAICompatibleProvider` 去掉基础地址末尾的斜杠，再追加 `/chat/completions`。`payload` 优先选请求指定的模型，省略时用配置中的 `demo-a`。它把 `GenerationConfig.MaxOutputTokens` 写入 `completionRequest.MaxTokens`，序列化为顶层 `max_tokens`。本次传入 `stream=false`，任务 4 可以复用同一段转换。
+2. `send` 用 `http.NewRequestWithContext` 传递取消信号，加上 Bearer 鉴权和 JSON 请求头。Go 收到 429 时，`client.Do` 可能没有报错。因此先判断 HTTP 状态，失败就关闭响应体并返回 [ProviderError](../../../apps/api/provider.go)。成功时由 `Complete` 负责读取和关闭响应体。
+3. `parseCompletion` 检查候选列表，只读第一项的 `message.content`，用响应中的 `demo-a-v2` 填入 [ProviderResult](../../../apps/api/chat.go)。`tokenCount` 分别读取两项用量。128 是请求上限，24 来自响应的 `completion_tokens`。只删掉 `prompt_tokens` 并把 `completion_tokens` 改为 0，就能看到输入用量为 `nil`，输出用量指向 0。
+
+再看 [TestOpenAICompleteTransport](../../../apps/api/openai_compatible_test.go)。连接失败和预先取消时，服务器都可能收不到请求。测试替换了 HTTP 客户端实际发送请求的那一层，在那里计数就能区分一次尝试和零次尝试。用 `testing/synctest` 的虚拟时钟，还能检查调用方 50 毫秒的期限是否早于客户端 500 毫秒的超时生效。
 
 ### 实际验收
 
+在 `apps/api` 运行。测试直接构造配置，只用假密钥、本机 `httptest.NewServer` 和可控的 HTTP 传输层。
+
 ```sh
 go test -count=1 -v -run '^TestOpenAIComplete' .
+go test -count=1 ./...
+go vet ./...
+go test -race -count=1 ./...
 ```
 
-| 编号 | 预期 | 实测 |
+| 编号 | 本机实测 | 结论 |
 | --- | --- | --- |
-| A5 | 本机假上游收到一次正确的请求，两种基础地址都没有重复路径，显式模型名优先 | 未验证 |
-| A6 | 5.4 的正文、实际模型和 80/24 正确。变体保留未知与零，模型缺失时回用所选名称 | 未验证 |
-| A7 | 超时、连接、HTTP 和解析失败可区分，无重试。预先取消时不向上游发请求 | 未验证 |
+| A5 | 基础地址以 `/v1` 或 `/v1/` 结尾时，每次只收到一次 `POST /v1/chat/completions`。Bearer 和 JSON 请求头正确，四条消息原样有序。默认模型 `demo-a`，显式指定时为 `demo-b`。主例收到 `temperature=0.2`、`top_p=1`、`max_tokens=128`、`stream=false`，没有 `generation` 和 `max_output_tokens` | 通过 |
+| A6 | 正文为“公告未说明订单导出是否依赖 buyer_name，暂时无法判断。”模型为 `demo-a-v2`，用量 80/24。响应缺模型时沿用所选的 `demo-a` 或 `demo-b`。缺用量时两项为 `nil`，单项为 0 时保留该值。输入用量格式错误时仍能读出输出用量 24 | 通过 |
+| A7 | 500 毫秒超时返回 `provider_timeout`，连接失败返回 `provider_network_error`，429 返回 `provider_http_error`，坏 JSON、空候选、正文缺失或类型错误返回 `invalid_provider_response`。已发起的请求只尝试 1 次，失败结果为空，错误不含假密钥。预取消尝试 0 次，途中取消和调用方 50 毫秒到期均保留 `ctx.Err()`。成功、HTTP 错误、取消、解析和读取失败时均确认关闭响应体 | 通过 |
+
+首次运行因 `undefined: NewOpenAICompatibleProvider` 编译失败。实现后，6 个专项测试及其 29 个子测试、全量回归、`go vet` 和竞态检测均通过。另在清空环境、仅允许本机出站连接并禁止访问项目真实 `.env` 的沙箱中连续通过 10 轮专项。
+
+本步直接调用 `Complete`，未访问真实模型。Gin 启动时仍注入 Mock。把用量写成对外 JSON 的 `null` 或 `0`、将错误转换为 502 和通过配置切换服务，留待后续任务验收。
 
 ## 5.8 任务 4 逐段读取回答
 
@@ -550,6 +563,6 @@ curl -i "$base/v1/chat" -H 'Content-Type: application/json' --data-binary "$ques
 2. 为什么 `choices: []` 在一次完整回答和流式统计事件中有不同的处理？[对照任务 3](#57-任务-3-取得完整回答) 和 [任务 4](#58-任务-4-逐段读取回答)
 3. 为什么收到两段文字后还要检查回调时机和结束标记？[对照任务 4](#58-任务-4-逐段读取回答)
 
-**当前进度**　任务 1、2 已通过进程内测试。配置读取、请求校验和向 Provider 传递生成参数已验证，服务仍固定使用 Mock。任务 3～6 和整课联调均未验证。每次完成任务后按编号补上实测和代码位置，同步[学习进度](../README.md)与[开发日志](../../dev-log.md)。
+**当前进度**　任务 1～3 已通过。A3 在聊天服务处记录到上限 128，A5 在本机假上游收到 `max_tokens=128`。这两段分别验证，启动后的 Gin 服务仍固定使用 Mock。任务 4～6 和整课联调均未验证。每次完成任务后按编号补上实测和代码位置，同步[学习进度](../README.md)与[开发日志](../../dev-log.md)。
 
 这次每个客户端还要自己写“只依据原文作答”这条规则。如果订单公告摘要有三个入口，改一次规则就得检查三个地方。[第 6 课](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-06-prompt-management.html)会把这些提示词整理成带变量和版本的模板。
