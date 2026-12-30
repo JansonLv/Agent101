@@ -2,6 +2,14 @@
 
 [学习目录与进度](guide/README.md) · [记录原则](../AGENTS.md)
 
+## 2026-12-30 第 1 章第 5 课 · 任务 4 逐段读取回答
+
+用订单追问验证第一段能否在第二段发出前交付。先写[流式测试](../apps/api/openai_stream_test.go)，首次编译时 `*OpenAICompatibleProvider` 因缺少 `Stream` 无法赋给 `ModelProvider`。随后在 [Stream](../apps/api/openai_stream.go) 复用任务 3 的请求构造，逐行识别 `data:` 和 `[DONE]`，把新增文字交给同步回调。补测发现其他候选的 `delta` 格式异常会影响首条正文，改为只解析第一项。
+
+仅核对拼接后的全文，容易漏掉交付过晚的问题。假上游在首段回调后才发送第二段，并在收到客户端返回信号后才结束响应。用临时副本分别模拟缓存全文、忽略 `[DONE]`、识别标记后仍等待响应结束，三种错误都被测试发现。
+
+[A8、A9](guide/01-llm-gateway/05-接入OpenAI兼容服务.md#58-任务-4-逐段读取回答) 通过。实测收到两段有序正文。预取消没有请求，首段取消或回调失败时仅交付一次，保留原错误并关闭响应体。专项、全量回归、`go vet`、竞态检测和 20 轮乱序专项均通过。验证止于本机假上游和 Go 回调，未访问真实模型。下一步验证 Gin 如何返回安全的错误信息，并用同一个编号关联日志。
+
 ## 2026-12-30 第 1 章第 5 课 · 任务 3 取得完整回答
 
 追踪订单请求的输出上限 128，确认它能从 Go 参数变成上游真正收到的字段。先写[本机假上游测试](../apps/api/openai_compatible_test.go)，首次运行因缺少 `NewOpenAICompatibleProvider` 编译失败。随后在 [OpenAICompatibleProvider](../apps/api/openai_compatible.go) 集中处理模型选择、字段转换、鉴权和 HTTP 状态。只向指定地址发送一次请求，避免重定向转发消息和密钥。

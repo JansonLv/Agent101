@@ -2,7 +2,7 @@
 
 [学习目录](../README.md) · [上一课](04-用Provider隔离模型服务.md) · [原讲义](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-05-openai-compatible-provider.html)
 
-**进行中 · 任务 1～3 已通过。** [任务 3](#57-任务-3-取得完整回答)已在本机假上游看到 `max_tokens=128`，并从固定响应中读出完整回答。下一步从[任务 4](#58-任务-4-逐段读取回答)继续，观察第一段文字何时到达。每次只复制一个任务的「AI 开发指令」。看过代码、对照实测结果后再继续。六个开发任务都能用假数据完成，只有最后的真实联调需要密钥。
+**进行中 · 任务 1～4 已通过。** [任务 4](#58-任务-4-逐段读取回答)已确认假上游发出第二段前，Go 回调就收到了第一段。下一步从[任务 5](#59-任务-5-把上游失败告诉调用方)继续，查看调用失败时客户端和日志各能看到什么。每次只复制一个任务的「AI 开发指令」。看过代码、对照实测结果后再继续。六个开发任务都能用假数据完成，只有最后的真实联调需要密钥。
 
 ## 5.1 需求背景
 
@@ -384,22 +384,38 @@ data: {"choices":[{"delta":{"content":"不应收到"}}]}
 回填任务 4 的阅读位置和实测，停在本任务。
 ```
 
-### 代码讲解（实现后对照）
+### 代码讲解
 
-先在适配器的 `Stream` 中找 `[DONE]` 的判断。要先认出这个结束标记，再尝试解析 JSON。普通回答读 `message.content`，这里只读 `delta.content`，也就是这一刻新增的文字。看到空的 `choices` 时，普通调用没有拿到回答，流里却可能只是一次统计事件。
+从 [TestOpenAIStreamDelivery](../../../apps/api/openai_stream_test.go) 开始。测试把 `*OpenAICompatibleProvider` 赋给 [ModelProvider](../../../apps/api/provider.go)，编译器会检查它是否同时实现了 `Complete` 和 `Stream`。沿用四条订单消息，对照 [openai_stream.go](../../../apps/api/openai_stream.go) 看第一段怎样到达调用方。
 
-再读测试里的发送和接收顺序。假上游发出第一段并刷新，等测试确认 `emit` 收到了它，再发第二段。只比对最终全文，无法发现“先缓存全部回答，最后才分段回调”的实现。原课的异步迭代器在这里沿用第 4 课的同步回调，接收方一旦返回错误，循环就要退出。
+1. `Stream` 复用[任务 3 的 `payload` 和 `send`](../../../apps/api/openai_compatible.go)，只把流式开关设为 `true`。模型、消息顺序、输出上限和鉴权方式都不变。
+2. `ReadBytes` 每次读到换行符就交出一行。跳过注释、空行等没有 `data:` 前缀的行。先识别 `[DONE]`，再把其他数据交给 `parseStreamDelta` 解析，因为结束标记本身无法当作 JSON 解码。
+3. `parseStreamDelta` 只读 `choices[0].delta.content`。普通请求缺候选时无法取到完整回答，流中的空候选却可能只是一次用量统计。角色、空增量都跳过。第一段正文“公告未说明订单导出”会原样交给 `emit`，包括正文里可能出现的空格和换行。
+4. 原课用异步迭代器交付文字。Go 沿用第 4 课的同步回调，接收方处理完当前片段才继续。回调返回错误时原样交回，调用方取消时返回 `ctx.Err()`。成功取得响应后，`defer resp.Body.Close()` 负责在退出时关闭响应体。非成功 HTTP 状态由 `send` 直接关闭响应体。
+
+**怎么证明第一段真的提前到了？** 假上游发完第一段就刷新，等 `firstReceived` 收到首段文字后才发第二段。发完 `[DONE]` 和多余文本后，服务端保持响应打开，等 `returned` 确认方法已返回。两处等待都设了 2 秒上限。这样，即使最终文字完全正确，先缓存全文或一直等到连接结束也会让测试失败。
 
 ### 实际验收
 
+在 `apps/api` 运行。用本机 `httptest.NewServer` 测分批交付，用可控的 HTTP 传输层记录读取和关闭动作。两者都用假密钥。
+
 ```sh
 go test -count=1 -v -run '^Test(OpenAIStream|ModelProvider)' .
+go test -count=1 ./...
+go vet ./...
+go test -race -count=1 ./...
 ```
 
-| 编号 | 预期 | 实测 |
+| 编号 | 本机实测 | 结论 |
 | --- | --- | --- |
-| A8 | 第二段发出前已收到第一段。回调共两次，拼接与 5.2 相同，结束后不再产出 | 未验证 |
-| A9 | 坏帧、超时或 HTTP 错误可识别。预先取消回调 0 次，首段取消或接收失败回调 1 次，已打开的响应体被关闭 | 未验证 |
+| A8 | 假上游收到一次带鉴权的 `POST /v1/chat/completions`。四条消息原样有序，模型 `demo-a`，采样参数 0.2 和 1，`max_tokens=128`、`stream=true`。第二段发出前已回调“公告未说明订单导出”，随后只收到“是否依赖 buyer_name，暂时无法判断。”两段拼接与 5.2 一致。`[DONE]` 后直接返回，未交付“不应收到” | 通过 |
+| A9 | 429、坏 JSON、读取中断、500 毫秒超时分别返回 `provider_http_error`、`invalid_provider_response`、`provider_network_error`、`provider_timeout`。预取消时请求和回调均为 0 次，首段取消或回调报错时均只交付 1 次，保留原错误且不再读取第二段。调用方 50 毫秒到期返回 `context.DeadlineExceeded` | 通过 |
+
+[TestOpenAIStreamFrames、TestOpenAIStreamStops 和 TestOpenAIStreamReadDeadline](../../../apps/api/openai_stream_test.go) 用 `trackedBody` 记录 `Close`。成功、上游错误、取消和回调失败时，已打开的响应体均已关闭。预取消时没有发出请求，也没有响应体。两个超时用 `testing/synctest` 的虚拟时钟验证。
+
+首次运行因 `*OpenAICompatibleProvider` 缺少 `Stream`，无法赋给 `ModelProvider` 而编译失败。补齐方法后，专项、全量测试、`go vet`、竞态检测和 20 轮乱序专项均通过。
+
+本步按原课处理每个事件只有一行 `data:` 的格式。正常读到响应末尾也会结束，读取中断则返回错误。验证止于 Go 回调，未调用真实模型，也没有增加对外 SSE 路由。
 
 ## 5.9 任务 5 把上游失败告诉调用方
 
@@ -563,6 +579,6 @@ curl -i "$base/v1/chat" -H 'Content-Type: application/json' --data-binary "$ques
 2. 为什么 `choices: []` 在一次完整回答和流式统计事件中有不同的处理？[对照任务 3](#57-任务-3-取得完整回答) 和 [任务 4](#58-任务-4-逐段读取回答)
 3. 为什么收到两段文字后还要检查回调时机和结束标记？[对照任务 4](#58-任务-4-逐段读取回答)
 
-**当前进度**　任务 1～3 已通过。A3 在聊天服务处记录到上限 128，A5 在本机假上游收到 `max_tokens=128`。这两段分别验证，启动后的 Gin 服务仍固定使用 Mock。任务 4～6 和整课联调均未验证。每次完成任务后按编号补上实测和代码位置，同步[学习进度](../README.md)与[开发日志](../../dev-log.md)。
+**当前进度**　任务 1～4 已通过。A3 确认聊天服务传递上限 128，A5、A8 在本机假上游分别收到了普通和流式请求中的 `max_tokens=128`。这些环节分开验证，启动后的 Gin 服务仍固定使用 Mock。任务 5、6 和整课联调均未验证。每次完成任务后按编号补上实测和代码位置，同步[学习进度](../README.md)与[开发日志](../../dev-log.md)。
 
 这次每个客户端还要自己写“只依据原文作答”这条规则。如果订单公告摘要有三个入口，改一次规则就得检查三个地方。[第 6 课](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-06-prompt-management.html)会把这些提示词整理成带变量和版本的模板。
