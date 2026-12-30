@@ -2,7 +2,10 @@ module agent101/apps/api
 
 go 1.27.5
 
-require github.com/gin-gonic/gin v1.13.0
+require (
+	github.com/gin-gonic/gin v1.13.0
+	github.com/joho/godotenv v1.5.1
+)
 
 require (
 	github.com/bytedance/gopkg v0.1.3 // indirect

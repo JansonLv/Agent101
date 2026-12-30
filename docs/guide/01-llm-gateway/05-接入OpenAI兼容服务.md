@@ -1,0 +1,535 @@
+# 第 5 课 · 接入 OpenAI 兼容服务
+
+[学习目录](../README.md) · [上一课](04-用Provider隔离模型服务.md) · [原讲义](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-05-openai-compatible-provider.html)
+
+**进行中 · 任务 1 的配置读取和校验已通过。** 可以先复习[任务 1](#55-任务-1-读取配置)，再从[任务 2](#56-任务-2-传递生成参数)继续。每次只复制一个任务的「AI 开发指令」。看过代码、对照实测结果后再继续。六个开发任务都能用假数据完成，只有最后的真实联调需要密钥。
+
+## 5.1 需求背景
+
+> 那订单导出会受影响吗？
+
+[第 4 课的本机验收](04-用Provider隔离模型服务.md#410-整课验收)里，服务收到了四条消息，最后回复“Mock 回复：我收到了『那订单导出会受影响吗？』”。我们确认了最后一句没丢。现在希望模型读完前面的订单公告，再回答这个问题。
+
+先做个预测。假如在请求里加上 `"generation":{"max_output_tokens":128}`，仍然得到 HTTP 200，能说明这次回答最多生成 128 个 Token 吗？
+
+看一眼现有的 [ChatRequest](../../../apps/api/chat.go) 和 [chatHandler](../../../apps/api/chat_http.go)。结构体只有 `Messages` 和 `Model`，当前解码方式会忽略多出来的 `generation`。传了 128 和没传，对 Mock 来说完全一样。
+
+本课要学会验证两件事。第一，**模型服务实际收到了什么**，包括四条消息和输出上限。第二，**用户最终收到了什么**，包括回答、用量，或一次能查到原因的失败。
+
+## 5.2 功能需求
+
+继续使用 `POST /v1/chat`。本课只给[上一课的订单对话](04-用Provider隔离模型服务.md#42-功能需求)加一个输出上限。先不指定模型，让服务端选。
+
+```json
+{
+  "messages": [
+    {"role": "system", "content": "只依据原文作答，缺少的信息请明确说明。"},
+    {"role": "user", "content": "订单接口将在下月移除 buyer_name 字段。请用一句话概括变更，并说明影响哪些调用方。"},
+    {"role": "assistant", "content": "订单接口下月将移除 buyer_name 字段，公告未列出受影响的调用方。"},
+    {"role": "user", "content": "那订单导出会受影响吗？"}
+  ],
+  "generation": {"max_output_tokens": 128}
+}
+```
+
+- **本地练习**　不配密钥也能启动。用 Mock 时，仍然回显最后一句，模型名为 `mock-1`，模拟用量为 11 和 25。删去整个 `generation` 后，上一课的请求继续可用。
+- **切换模型**　只改服务端配置并重启，客户端原样重发。先用 `GET /health` 查看当前 Provider，再向 `POST /v1/chat` 取完整回答。客户端不用保管厂商密钥。
+- **调用失败**　自己填错参数时，能知道要改哪个字段。模型服务出错时，能拿到错误码和本次编号，不会收到伪装成成功的 Mock 回复。
+
+假设测试用的模型服务给出了下面这句回答，网关成功时应交回六个字段。这里的模型名、用量、编号、耗时都是**示例数据**。
+
+```json
+{
+  "run_id": "run-demo-05",
+  "text": "公告未说明订单导出是否依赖 buyer_name，暂时无法判断。",
+  "model": "demo-a-v2",
+  "input_tokens": 80,
+  "output_tokens": 24,
+  "latency_ms": 37
+}
+```
+
+真实模型可能换一种措辞。回答中提到 `buyer_name`，说明它可能利用了前文。要确认四条消息都没丢，要检查发出的请求。要确认订单导出是否受影响，还需要代码或依赖清单。
+
+**“OpenAI 兼容”指什么？** 本课选用 OpenAI 的 Chat Completions 文本协议。只要模型服务接受这套请求格式、按约定返回回答，就可以复用同一个 Go 实现。即便接口路径相同，不同模型支持的参数也可能有差别。
+
+**本课范围**　在 Go 里读取模型服务返回的流式片段，对外的 `/v1/chat` 继续一次返回完整 JSON。暂不接 Responses、工具调用、自动重试、降级或面向浏览器的流式接口。
+
+## 5.3 验收标准
+
+下表都是开发前的预期。每项的实测位置在对应任务末尾。
+
+| 编号 | 前置条件与操作 | 可观察的预期结果 | 验证方法 |
+| --- | --- | --- | --- |
+| A1 | 先在空目录和干净环境中读取配置，再让环境变量与临时 `.env` 给出不同值 | 无配置时选 `mock`、默认模型 `mock-1`、超时 30 秒。进程环境优先于文件，文件优先于默认值。`.env` 被忽略，模板可跟踪 | 临时目录、隔离环境测试和 Git 忽略检查 |
+| A2 | 指定未知 Provider、非法超时，或真实模式缺地址或密钥 | 配置失败，指出字段，不打印密钥，不创建上游请求 | 表驱动测试，用假密钥检查错误文本，任务 6 再查启动入口 |
+| A3 | 依次提交旧请求、5.2 的请求、显式 `temperature: 0` | 两种 Provider 方法均能接收生成参数。旧请求取 0.2、1、512，主例取 0.2、1、128，显式的 0 被保留。Mock 回复不变 | 记录 `Complete` 入参，直接测 `Stream`，回归 Mock |
+| A4 | 提交边界值、越界参数、值为 `null` 的生成参数、空串或过长模型名、缺少消息的 `{}` | 合法边界和 `model: null` 通过。非法请求返回 422，指出字段，Provider 调用 0 次 | Gin 测试比较状态、错误字段和计数 |
+| A5 | 用 5.2 调用 `Complete`，再显式指定模型，基础地址带或不带末尾斜杠 | 每次只发一个带鉴权的 POST，路径正确，四条消息原样有序，模型选择正确，`max_tokens=128`，`stream=false` | 本机假上游读取请求头并解码请求体 |
+| A6 | 假上游返回 5.4 的回答，再分别省略模型、用量，或返回数字 0 | 正文和实际模型名正确。缺模型时沿用请求所选模型。两项用量独立保留未知与零 | 任务 3 对照 `ProviderResult`，任务 6 核对最终 JSON 的 `null`、`0` |
+| A7 | 模拟超时、连接失败、HTTP 429、坏 JSON、空候选、非字符串正文，另试调用前取消 | 已发起的调用仅尝试一次，按 5.4 分类返回错误，无成功结果。预先取消时尝试 0 次，保留上下文错误 | 假上游核对请求，连接失败及预取消用可控的 HTTP 传输层计数 |
+| A8 | 同一输入调用 `Stream`，依次发送控制帧、两段正文、结束标记和多余文本 | 发出 `stream=true` 的等价请求。只依次交付两段增量，收到 `[DONE]` 就结束 | 假上游分段发送，检查首段交付时机、回调列表和拼接结果 |
+| A9 | 模拟流式 HTTP 错误、超时、坏 JSON、取消请求，或让首个回调报错 | 上游错误沿用 A7 分类。取消和接收失败立即停止，保留对应错误，无后续回调，释放响应体 | 记录回调次数、返回错误和关闭动作 |
+| A10 | 让聊天接口收到四类 Provider 错误，另试普通内部错误 | 前四类返回脱敏的 502，错误码、说明和编号齐全，日志编号相同。普通内部错误仍为通用 500 | Gin 测试捕获响应和日志，搜索假密钥及上游原文 |
+| A11 | 分别用两套有效配置创建服务，先只请求 `/health`，再提交主例 | 健康检查给出实际选中的 Provider，上游调用 0 次。聊天分别得到 Mock 和假上游的回答，后者只收到 1 次请求 | 从工厂经过 Gin 到本机假上游，核对调用数及六字段 |
+| A12 | 运行全量回归并检查 `/docs`、原有路由 | 健康检查断言已更新，说明页与新行为一致，原有 HEAD、404、405、422 行为保留 | 全量测试、静态检查和本机 HTTP |
+| A13 | 用 Mock 启动独立进程，发送 5.2 和 `{}` | 健康检查显示 `mock`，主例 200 且回显追问，缺消息 422 | 按 5.11 用两个终端复现 |
+| A14 | 有可用密钥时切换到真实服务，重启后重发同一请求 | 健康检查显示 `openai_compatible`，聊天 200，有非空回答、模型、编号和非负耗时，用量按上游提供情况返回 | 真实 HTTP 联调，单独记录，不能用假上游结果代填 |
+
+## 5.4 技术设计
+
+### 一次提问，两次 HTTP 请求分别由谁发出？
+
+第一次请求由客户端发起。第二次由 Go 服务中的适配器发起。**适配器**负责在我们自己的字段和厂商约定的字段之间转换。选 Mock 时，调用在 Go 进程内就结束了。
+
+```text
+启动时    配置 → 工厂选定一个 Provider → 注入 ChatService，同时给健康检查提供名称
+
+提问时    客户端 ── POST /v1/chat ──→ Gin → ChatService → OpenAICompatibleProvider
+          适配器 ── POST /v1/chat/completions ──→ 模型服务
+
+返回时    模型服务 ── choices、usage ──→ 适配器 ── ProviderResult ──→ ChatService
+          ChatService ── ChatResponse ──→ Gin ── JSON ──→ 客户端
+```
+
+[main.go](../../../apps/api/main.go) 的 `newHandler()` 目前直接传入 `MockProvider{}`。把选择移到启动时的工厂函数，`ChatService` 就能继续只调用 `ModelProvider`。这样切换服务需要重启，换来的好处是每次请求都使用同一份配置，测试也能直接注入可控的实现。
+
+### 顺着 128 追到模型服务
+
+| 经过哪里 | 输入与输出 | 在这里做的原因 |
+| --- | --- | --- |
+| Gin 和 `ChatRequest` | 读入四条消息和 `max_output_tokens=128`，补齐缺项并校验 | 入口能在产生费用前拒绝错误输入 |
+| `ChatService.Chat` | 将上下文、原消息、可选模型和生成参数交给 `Complete` | 服务掌握计时和编号，无需知道厂商的字段名 |
+| 适配器 | 省略模型时用配置中的 `demo-a`，把 128 写入 `max_tokens` | 若另一种模型要求 `max_completion_tokens` 或不接受某个采样参数，差异留在适配器里 |
+| `ProviderResult` → `ChatResponse` | 从候选回答取出正文，从用量取出 80 和 24，加上编号与耗时 | 128 是允许生成的上限，24 是示例中实际生成的数量 |
+
+模型服务也叫**上游**。假设测试配置的基础地址是 `https://models.example.com/v1/`。去掉末尾斜杠再追加 `/chat/completions`，只保留一个 `/v1`。请求头用 `Authorization: Bearer <测试密钥>` 和 `Content-Type: application/json`。解码后的请求体应当如下。
+
+```json
+{
+  "model": "demo-a",
+  "messages": [
+    {"role": "system", "content": "只依据原文作答，缺少的信息请明确说明。"},
+    {"role": "user", "content": "订单接口将在下月移除 buyer_name 字段。请用一句话概括变更，并说明影响哪些调用方。"},
+    {"role": "assistant", "content": "订单接口下月将移除 buyer_name 字段，公告未列出受影响的调用方。"},
+    {"role": "user", "content": "那订单导出会受影响吗？"}
+  ],
+  "temperature": 0.2,
+  "top_p": 1,
+  "max_tokens": 128,
+  "stream": false
+}
+```
+
+再让假上游固定返回这份 JSON。试着自己把它还原成 5.2 的响应。
+
+```json
+{
+  "model": "demo-a-v2",
+  "choices": [{"message": {"role": "assistant", "content": "公告未说明订单导出是否依赖 buyer_name，暂时无法判断。"}}],
+  "usage": {"prompt_tokens": 80, "completion_tokens": 24}
+}
+```
+
+检查三个容易写错的地方。正文来自 `choices[0].message.content`，模型优先取返回的 `demo-a-v2`，用量分别来自 `usage.prompt_tokens` 和 `usage.completion_tokens`。删掉 `usage` 后，对外两个字段都应为 `null`。第 4 课的字符计数只用于 Mock。
+
+### 为什么还要做一个假上游？
+
+Mock 能验证 Gin 和聊天服务，却不会发出第二次 HTTP 请求。用 Go 的 `httptest.NewServer` 在本机临时开一个 HTTP 服务，把它的地址交给真正的适配器，就能查看收到的 128，也能让它按需返回 429。这样可以反复验证出错时的行为，无需消耗真实额度。
+
+| 哪里出错 | 适配器交给上层的错误码 | 聊天接口的预期行为 |
+| --- | --- | --- |
+| 调用方漏传消息或填错参数 | 未进入适配器 | 422，指出字段 |
+| 适配器等待模型超过配置时限 | `provider_timeout` | 502，提示模型服务响应超时 |
+| 无法连接上游 | `provider_network_error` | 502，提示无法连接模型服务 |
+| 上游返回 401、429 或 5xx | `provider_http_error` | 502，可带状态码，不带上游原文 |
+| 上游返回 200，但无法解析出回答 | `invalid_provider_response` | 502，提示返回数据无法识别 |
+
+本课先把这些上游故障交给调用方。第 9 课再判断哪些错误值得重试。调用方自己取消请求时，沿用 Go 的 `ctx.Err()`，避免把主动停止记成上游超时。
+
+### 开发顺序
+
+| 从这里进入 | 完成后能独立回答的问题 | 验收 |
+| --- | --- | --- |
+| [任务 1](#55-任务-1-读取配置) | 没有密钥时怎么练习？配置错了能否尽早发现？ | A1、A2 |
+| [任务 2](#56-任务-2-传递生成参数) | 128 能穿过 Gin 和聊天服务吗？ | A3、A4 |
+| [任务 3](#57-任务-3-取得完整回答) | 模型服务收到的字段对吗？它返回的 JSON 怎么读？ | A5～A7 |
+| [任务 4](#58-任务-4-逐段读取回答) | 模型还在生成时，能先读到第一段吗？ | A8、A9 |
+| [任务 5](#59-任务-5-把上游失败告诉调用方) | 调用失败后，怎样用一个编号找到对应日志？ | A10 |
+| [任务 6](#510-任务-6-启动时选择模型服务) | 只改配置，原来的接口能切换实现吗？ | A11、A12 |
+| [整课验收](#511-整课验收) | 独立启动后，客户端实际能收到什么？ | A13、A14 |
+
+以下新文件名和测试名前缀是建议，已有文件用链接标出。每段「代码讲解」给出实现后的阅读顺序。让 AI 在交付时补上实际位置和结果。所有 `go` 命令都在 `apps/api` 运行，每个专项都要看到目标用例执行，`[no tests to run]` 不能记作通过。
+
+## 5.5 任务 1 读取配置
+
+**从这里开始，验收 A1、A2。** 第 4 课的服务固定使用 Mock。先在 `apps/api` 交付配置读取、校验、测试和 `.env.example`，同时更新[根目录的忽略规则](../../../.gitignore)。这一步只验证能否得到正确的配置，暂不改变启动行为。
+
+| 配置项 | 含义 | 本课约定 |
+| --- | --- | --- |
+| `MODEL_PROVIDER` | 选用哪种实现 | 默认 `mock`，另一个可选值是 `openai_compatible` |
+| `MODEL_BASE_URL` | 模型服务的基础地址 | 默认空。真实模式必填，按服务约定包含版本路径，末尾不填 `/chat/completions` |
+| `MODEL_API_KEY` | 服务端调用模型的凭据 | 默认空。真实模式必填，模板不放真实值 |
+| `MODEL_NAME` | 请求省略模型名时的选择 | 原课默认 `mock-1`，切到真实模式时填写可用的模型名 |
+| `MODEL_TIMEOUT_SECONDS` | 等待上游的秒数 | 默认 30，允许正小数，拒绝无法解析或非正的值 |
+
+### AI 开发指令
+
+```text
+使用 $acceptance-first-dev 完成第 5 课任务 1。当前 apps/api 是 Go + Gin，newHandler 固定注入 MockProvider。
+先读 docs/guide/01-llm-gateway/05-接入OpenAI兼容服务.md 的 5.5，列 A1、A2 的验收规则，先写 TestSettings 系列测试再实现。
+只做 apps/api 的配置加载与校验、测试、.env.example 和根 .gitignore 的 .env 忽略规则。暂不改启动、路由或 Provider。
+读取优先级为进程环境、工作目录的可选 .env、默认值。无配置时 MODEL_PROVIDER=mock、MODEL_NAME=mock-1、
+MODEL_TIMEOUT_SECONDS=30，MODEL_BASE_URL 和 MODEL_API_KEY 为空。验证环境覆盖文件和 0.5 秒超时。
+拒绝未知模式、非法超时，以及 openai_compatible 缺地址或密钥。错误指出字段，不能泄露密钥。
+用临时目录、受控环境和假值，不读取或创建我的真实 .env，不访问模型。确认 .env 被忽略且模板可跟踪。
+在 apps/api 跑专项、全量测试和 go vet。报告配置入口、首次失败原因、命令及逐项实测，
+回填本课任务 1 的代码位置和验收记录，保留后续任务未验证，完成后停下。
+```
+
+### 代码讲解
+
+先读 [config_test.go](../../../apps/api/config_test.go) 的 `TestSettingsEnvironmentOverridesFile`。临时文件选了 `openai_compatible`，没给密钥，还把超时写成了 `bad`。进程指定 `MODEL_PROVIDER=mock` 和 `MODEL_TIMEOUT_SECONDS=0.5`。这时应当报错吗？
+
+沿着 [config.go](../../../apps/api/config.go) 的 `loadSettings()` 走一遍。
+
+1. `godotenv.Read(".env")` 把工作目录里的文件读成键值表，不写入进程环境。文件不存在时继续。若文件本身无法读取或解析，只报告文件名，避免把含密钥的原文带进错误。
+2. 局部函数 `value` 逐项查询进程环境、文件和默认值。因此有效配置是 `mock`、文件里的 `demo-a` 和 0.5 秒。用 `os.LookupEnv` 可以区分没设置和显式空串。若真实模式下进程把密钥设为空串，就应报缺密钥，不能再取文件里的旧值。
+3. 按最终的 `Provider` 检查地址和密钥。这个例子选中了 Mock，无需密钥。最后将秒数换算为纳秒，检查能否表示为正的 `time.Duration`，本例得到 500 毫秒。
+
+原课用 Python 设置库加载并缓存。这里每次显式调用都返回一份 `Settings`，测试之间不会沿用上一次的配置。任务 6 才会在启动时调用它。目前 [newHandler](../../../apps/api/main.go) 仍然固定注入 Mock，改环境变量不会切换服务。
+
+### 实际验收
+
+在 `apps/api` 运行。测试的 `setupSettings` 先切换到各自的临时目录，再清除五个配置项并按需写入假值。Git 检查只需要路径，无需创建真实 `.env`。
+
+```sh
+go test -count=1 -v -run '^TestSettings' .
+go test -count=1 ./...
+go vet ./...
+git check-ignore -v --no-index .env
+git check-ignore -v --no-index .env.example
+git ls-files --others --exclude-standard -- .env.example
+```
+
+| 编号 | 实测 | 结论 |
+| --- | --- | --- |
+| A1 | 无配置得到 `mock`、`mock-1`、30 秒，地址和密钥均为空。仅用文件时五项均正确，文件密钥未写入进程环境。覆盖后得到 `mock`、`demo-a`、500 毫秒。`.env` 命中根忽略规则，退出码 0。[模板](../../../apps/api/.env.example)无匹配，退出码 1，Git 可列出该文件 | 通过 |
+| A2 | 14 组异常输入均被拒绝。未知模式、缺失或空白的地址或密钥、显式清空密钥、非法或超出时长范围的秒数都指出对应字段。引号不闭合时只报告 `.env` 读取或解析失败。所有错误均未包含测试密钥 | 通过 |
+
+首次运行专项时因 `undefined: loadSettings` 编译失败。实现后 6 个 `TestSettings` 测试函数、全量测试和 `go vet` 均通过。另在 macOS 用以下命令复测 10 轮，测试进程清空环境、禁网并禁止读写项目根目录和模块目录的真实 `.env`，全部通过。
+
+```sh
+profile="(version 1)(allow default)(deny network*)(deny file-read* file-write* (literal \"$PWD/.env\") (literal \"${PWD%/apps/api}/.env\"))"
+go test -count=10 -run '^TestSettings' -exec "/usr/bin/env -i /usr/bin/sandbox-exec -p '$profile'" .
+```
+
+本次只验证 Go 进程内的配置读取与校验。未启动服务，未调用模型。启动时拒绝错误配置留到任务 6 验证。
+
+## 5.6 任务 2 传递生成参数
+
+**任务 1 后进行，验收 A3、A4。** 仍用 Mock，只扩展请求、校验、Provider 接口及其实现、调用点和相关测试。交付后应能在聊天服务的测试里看到 128。
+
+| 字段 | 省略时 | 合法范围 | 本次怎么用 |
+| --- | --- | --- | --- |
+| `temperature` | 0.2 | 0～2，含两端 | 调整采样的随机性，0 也是合法设置 |
+| `top_p` | 1 | 大于 0 且不超过 1 | 按累计概率限制候选范围 |
+| `max_output_tokens` | 512 | 1～8192 的整数 | 本次显式指定 128 |
+| `model` | 省略或 `null` 交给 Provider 选择 | 指定时为 1～64 个字符 | 主例使用服务端默认模型 |
+
+### AI 开发指令
+
+```text
+使用 $acceptance-first-dev 完成第 5 课任务 2。apps/api 已有 ChatRequest、ChatService、Mock 和配置读取。
+按 docs/guide/01-llm-gateway/05-接入OpenAI兼容服务.md 的 5.2、5.6 列 A3、A4，先写 TestGeneration 系列测试。
+仅在 apps/api 增加 GenerationConfig、请求校验和参数传递，更新 ModelProvider 的 Complete 与 Stream、
+Mock、服务、测试实现及所有调用点，保留上下文和 emit 约定。不接上游，不改启动或新增路由。
+旧请求默认 temperature=0.2、top_p=1、max_output_tokens=512，只传上限 128 时其余取默认，显式温度 0 不丢。
+按 5.6 验证边界。top_p=0、上限 0 或 8193、空串或 65 字符模型名、缺消息均须 422，调用 0 次。
+区分省略与 null。model:null 合法，generation:null 或其中某个数值为 null 则返回 422，调用 0 次。
+用 orderChatRequest 的四条消息检查 Complete 调用一次、参数和原文不变。直接调用 Stream，验证两种方法都能接收生成参数。
+Mock 仍回复“Mock 回复：我收到了『那订单导出会受影响吗？』”，流式片段拼接后与完整回复一致。
+在 apps/api 运行专项、全量测试和 go vet。报告默认值在哪里生效、参数到达哪里、首次失败及逐项结果，
+回填任务 2 的代码讲解和实测，停在本任务。
+```
+
+### 代码讲解（实现后对照）
+
+1. 从 [chat_http.go](../../../apps/api/chat_http.go) 的 `Decode` 读到 [chat.go](../../../apps/api/chat.go) 的 `ChatRequest.Validate`。在消息都合法的前提下，对比 `"generation":{}`、`"generation":{"temperature":0}` 和 `"generation":{"temperature":null}`。第一个取 0.2，第二个保留 0，第三个应报错。Go 中仅凭解码后的数值无法区分这三种输入，要在解码时辨别缺项、明确给值和显式空值。
+2. 在 [ChatService.Chat](../../../apps/api/chat_service.go) 找到 `Complete`，对照 [ModelProvider](../../../apps/api/provider.go) 的两个签名。同步检查 [Mock](../../../apps/api/mock_provider.go)、[exampleProvider](../../../apps/api/provider_test.go)、[recordingChatProvider](../../../apps/api/chat_service_test.go) 和它保存的函数类型。Go 在编译时就会检查这些签名。
+3. 对比两个空串用例。HTTP 显式传 `"model":""` 要被拦下。原来[直接调用 Mock 的测试](../../../apps/api/mock_provider_test.go)绕过了入口校验，仍可验证它对空串的默认处理。
+
+### 实际验收
+
+```sh
+go test -count=1 -v -run '^Test(Generation|Chat|ModelProvider|MockProvider)' .
+```
+
+| 编号 | 预期 | 实测 |
+| --- | --- | --- |
+| A3 | 对照记录的参数区分默认 512、自定义 128 和温度 0。Mock 模拟用量仍为 11、25 | 未验证 |
+| A4 | 检查范围两端和越界值。每个非法样例均为 422 且调用 0 次 | 未验证 |
+
+## 5.7 任务 3 取得完整回答
+
+**依赖任务 1、2，验收 A5～A7。** 在 `apps/api` 交付 `OpenAICompatibleProvider.Complete`、统一的 `ProviderError` 和本机 HTTP 测试。先对具体类型调用 `Complete`。任务 4 实现 `Stream` 后，它才满足整个接口。
+
+### AI 开发指令
+
+```text
+使用 $acceptance-first-dev 完成第 5 课任务 3。apps/api 已有配置和可传 GenerationConfig 的 ModelProvider。
+按 docs/guide/01-llm-gateway/05-接入OpenAI兼容服务.md 的 5.2、5.4 列 A5～A7，先写 TestOpenAIComplete 系列测试。
+只在 apps/api 实现 OpenAICompatibleProvider 的完整调用、可复用的请求构造、ProviderError 和测试。
+使用 net/http 与 httptest.NewServer，地址为本机测试服务加 /v1 或 /v1/，只用假密钥。不要读真实配置或调用外网。
+用四条订单消息、默认模型 demo-a、上限 128，检查 POST /v1/chat/completions、Bearer、JSON、消息顺序、
+temperature=0.2、top_p=1、max_tokens=128、stream=false 和显式模型覆盖。不得发送 generation 或 max_output_tokens。
+按 5.4 固定响应检查正文、实际模型 demo-a-v2、用量 80/24，再测模型缺失、usage 缺失、单项为 0。
+覆盖超时、连接失败、429、坏 JSON、空 choices、正文缺失或类型错误，按 5.4 返回四类错误。传递调用方 ctx，
+取消时保留 ctx.Err()，关闭响应体。用可控传输层确认连接失败尝试 1 次、预取消 0 次。
+不做 Stream 占位、工厂、HTTP 路由改动、自动重试或降级。
+在 apps/api 跑专项、全量测试和 go vet。报告字段转换位置、首次失败、假上游观测和实测结果，
+回填任务 3，明确未调用真实模型，停在本任务。
+```
+
+### 代码讲解（实现后对照）
+
+先读测试服务收到的请求。比较 5.2 与 5.4，确认四条消息逐条相同，`generation` 这一层消失，128 到了顶层 `max_tokens`。再读 `openai_compatible.go` 中构造请求的函数。普通和流式调用共享这段转换，能防止两条路径选择了不同的模型或输出上限。
+
+顺着 `Complete` 找到读取响应的顺序。Go 的 HTTP 客户端可能成功拿到一份状态为 429 的响应，因此要先看 HTTP 状态，再把成功响应当作候选回答解析。即使状态为 200，也要检查列表中有第一项、正文确实是字符串。让假上游返回 `{"choices":[]}`，检查代码能否安全退出。
+
+最后只删掉 `prompt_tokens`，将 `completion_tokens` 改为 0。对照 [ProviderResult](../../../apps/api/chat.go) 的两个 `*int`，应得到一个空指针和一个指向零的指针。
+
+### 实际验收
+
+```sh
+go test -count=1 -v -run '^TestOpenAIComplete' .
+```
+
+| 编号 | 预期 | 实测 |
+| --- | --- | --- |
+| A5 | 本机假上游收到一次正确的请求，两种基础地址都没有重复路径，显式模型名优先 | 未验证 |
+| A6 | 5.4 的正文、实际模型和 80/24 正确。变体保留未知与零，模型缺失时回用所选名称 | 未验证 |
+| A7 | 超时、连接、HTTP 和解析失败可区分，无重试。预先取消时不向上游发请求 | 未验证 |
+
+## 5.8 任务 4 逐段读取回答
+
+**依赖任务 3，验收 A8、A9。** 在同一适配器中补齐 `Stream` 和测试，确认它满足 `ModelProvider`。对外仍只有普通聊天接口。
+
+模型有时会把回答分多次送达。原课用 SSE（Server-Sent Events）传输这些事件。下面是本课要读的最小格式，每个事件各占一行 `data:` 和一个空行。试着先圈出应该传给 `emit` 的内容。
+
+```text
+: keep-alive
+
+data: {"choices":[{"delta":{"role":"assistant"}}]}
+
+data: {"choices":[{"delta":{"content":"公告未说明订单导出"}}]}
+
+data: {"choices":[]}
+
+data: {"choices":[{"delta":{"content":"是否依赖 buyer_name，暂时无法判断。"}}]}
+
+data: [DONE]
+
+data: {"choices":[{"delta":{"content":"不应收到"}}]}
+
+```
+
+只有两次回调。第一段到达时就应读到“公告未说明订单导出”。等第二段到达，两段文本连起来恰好是 5.2 的示例回答。最后一条是测试故意追加的，用来发现读到结束标记后还在继续读的错误。
+
+### AI 开发指令
+
+```text
+使用 $acceptance-first-dev 完成第 5 课任务 4。apps/api 的 OpenAICompatibleProvider 已有 Complete 和 ProviderError。
+按 docs/guide/01-llm-gateway/05-接入OpenAI兼容服务.md 的 5.8 列 A8、A9，先写 TestOpenAIStream 系列测试。
+仅补 Stream 与对应测试，复用请求构造，使用本机 httptest 假上游和假密钥。确认实现满足 ModelProvider。
+对 5.2 的四条消息仍发送 max_tokens=128，改为 stream=true。按 5.8 的事件顺序分批发送并刷新。
+在服务端发第二段前确认第一段已经回调，测试设超时避免挂住。忽略注释、角色、空 choices 和空增量，
+只按序 emit 两段新文本。遇到 [DONE] 立即成功返回，之后的“不应收到”不得交付。
+坏 JSON 返回 invalid_provider_response，非成功 HTTP 和超时沿用任务 3 的分类。测试调用前取消、
+首段取消和 emit 报错，保留原错误、停止后续回调并关闭响应体。不加对外 SSE 路由，不访问真实服务。
+在 apps/api 跑专项、全量测试和 go vet。报告首次失败、首段时机、回调序列、资源释放依据和逐项结果，
+回填任务 4 的阅读位置和实测，停在本任务。
+```
+
+### 代码讲解（实现后对照）
+
+先在适配器的 `Stream` 中找 `[DONE]` 的判断。要先认出这个结束标记，再尝试解析 JSON。普通回答读 `message.content`，这里只读 `delta.content`，也就是这一刻新增的文字。看到空的 `choices` 时，普通调用没有拿到回答，流里却可能只是一次统计事件。
+
+再读测试里的发送和接收顺序。假上游发出第一段并刷新，等测试确认 `emit` 收到了它，再发第二段。只比对最终全文，无法发现“先缓存全部回答，最后才分段回调”的实现。原课的异步迭代器在这里沿用第 4 课的同步回调，接收方一旦返回错误，循环就要退出。
+
+### 实际验收
+
+```sh
+go test -count=1 -v -run '^Test(OpenAIStream|ModelProvider)' .
+```
+
+| 编号 | 预期 | 实测 |
+| --- | --- | --- |
+| A8 | 第二段发出前已收到第一段。回调共两次，拼接与 5.2 相同，结束后不再产出 | 未验证 |
+| A9 | 坏帧、超时或 HTTP 错误可识别。预先取消回调 0 次，首段取消或接收失败回调 1 次，已打开的响应体被关闭 | 未验证 |
+
+## 5.9 任务 5 把上游失败告诉调用方
+
+**依赖任务 3 的错误类型，完成任务 4 后进行，验收 A10。** 交付 Gin 的错误处理和测试。先用已有的注入入口替换 Provider，无需启动真实服务。
+
+用户点击发送后等了很久，页面只提示“聊天失败”，该拿什么查日志？假设是上游超时，客户端应看到 HTTP 502 和类似下面的 JSON。用其中的 `run_id`，就能从服务端日志找到同一次失败。
+
+```json
+{
+  "code": "provider_timeout",
+  "message": "模型服务响应超时",
+  "run_id": "run-failed-05"
+}
+```
+
+### AI 开发指令
+
+```text
+使用 $acceptance-first-dev 完成第 5 课任务 5。apps/api 已有 ProviderError、ChatService 和 newHandlerWithProvider。
+先读 docs/guide/01-llm-gateway/05-接入OpenAI兼容服务.md 的 5.4、5.9，列 A10，先写 TestChatHTTP 系列测试。
+只改聊天接口的错误处理、必要的错误响应类型、日志和测试。用注入的测试实现处理 5.2 的订单追问。
+依次模拟 provider_timeout、provider_network_error、provider_http_error、invalid_provider_response。
+四类均应只调用一次，返回 502 和 code、可读的 message、非空 run_id，服务端记录同一编号与错误码。
+用携带假密钥和上游原文的底层错误验证响应、日志均不泄露这些内容。检查被包装的 ProviderError 仍能识别。
+保留未知内部错误的通用 500、非法输入 422 且零调用，以及成功响应的六字段。不做重试、降级或真实调用。
+在 apps/api 跑专项、全量测试和 go vet。报告首次失败、错误识别位置、编号核对方法和各状态实测，
+回填任务 5 的讲解和验收记录，停在本任务。
+```
+
+### 代码讲解（实现后对照）
+
+从 [ChatService.Chat](../../../apps/api/chat_service.go) 的错误分支读起。第 4 课只有成功时才创建 `run_id`，失败时返回空响应和错误。因此读 [chatHandler](../../../apps/api/chat_http.go) 时，要检查失败编号在哪里生成，日志和响应是否共用这一次生成的值。
+
+在 [chat_http_test.go](../../../apps/api/chat_http_test.go) 找到 `TestChatHTTPProviderError`。它虽然叫这个名字，实际传入的是普通的 `errors.New("internal details")`。保留这个 500 用例，再用 `errors.As` 等方式识别有明确类型的上游错误。响应说明只取可公开的内容。
+
+### 实际验收
+
+```sh
+go test -count=1 -v -run '^TestChatHTTP' .
+```
+
+| 编号 | 预期 | 实测 |
+| --- | --- | --- |
+| A10 | 四类 502 各有安全的说明，响应编号与日志一致，没有假密钥和上游原文。普通错误 500，输入错误 422 | 未验证 |
+
+## 5.10 任务 6 启动时选择模型服务
+
+**依赖任务 1～5，验收 A11、A12。** 交付工厂函数，让服务在启动时选择 Provider，更新健康检查、说明页和回归测试。仍然只用本机假上游。
+
+### AI 开发指令
+
+```text
+使用 $acceptance-first-dev 完成第 5 课任务 6。apps/api 已有配置读取、Mock、完整的 OpenAICompatibleProvider 和 502 处理。
+按 docs/guide/01-llm-gateway/05-接入OpenAI兼容服务.md 的 5.2、5.4、5.10 列 A11、A12，先写工厂和路由测试。
+在 apps/api 增加工厂，启动时注入 Provider，给 /health 增加 provider 字段，更新 /docs 和相关测试。同步根 README 的运行说明。
+启动时读取一次配置，错误在监听前返回，禁止静默切回 Mock。保留测试注入能力，ChatService 和路由不按厂商分支。
+无配置时 GET /health 返回 {"status":"ok","provider":"mock"}。用隔离配置、假密钥和 httptest.NewServer
+切到 openai_compatible，健康检查显示该名称且上游收到 0 次请求。两套配置都走同一 POST /v1/chat。
+发送 5.2 的订单追问，Mock 回显且用量 11/25，假上游收到一次 max_tokens=128，返回 5.4 的样例，
+验收正文、demo-a-v2、80/24、非空 run_id 和非负 latency_ms，再验证用量缺失与零以及上游 429 转脱敏 502。
+用 TestProviderFactory、TestGateway 前缀新增用例，同步 TestHealth、TestDocs，保留旧路由行为。
+不读取个人配置，不调用外部模型，不增加路由。运行专项、全量测试和 go vet。
+报告配置注入位置、首次失败、上游次数及实测，回填任务 6。整课的独立进程和真实调用留到 5.11。
+```
+
+### 代码讲解（实现后对照）
+
+1. 先读 `provider_factory.go` 中按配置创建 `ModelProvider` 的函数，再读 [main.go](../../../apps/api/main.go) 中原来固定传入 `MockProvider{}` 的位置。改配置时，应只需重启服务。配置错误要在监听端口前暴露出来。
+2. 沿 `newHandlerWithProvider` 检查聊天服务与健康检查拿到的实现和名称是否来自同一次选择。把假上游设为必定返回 429，先查健康检查，仍应是 200，计数为 0。再发聊天请求才会看到 502。这能解释为什么健康检查无法证明密钥有效。
+3. 对照 [main_test.go](../../../apps/api/main_test.go) 的 `TestHealth`。旧测试要求正好一个字段，更新时要明确检查新的两个字段。原来的 `healthResponse` 还被静态 HTML 说明页引用，别让 `/docs` 和[根 README](../../../README.md)继续展示旧响应。
+
+### 实际验收
+
+在 `apps/api` 运行。第一条专看工厂和路由，后两条也用作每个任务的回归检查。
+
+```sh
+go test -count=1 -v -run '^Test(ProviderFactory|Gateway|Health|Docs|Routing)' .
+go test -count=1 ./...
+go vet ./...
+```
+
+| 编号 | 预期 | 实测 |
+| --- | --- | --- |
+| A11 | 错误配置不启动。两种配置各自选对实现，健康检查不请求上游。主例经过真实适配器到假上游，成功、用量变体和 429 均符合预期 | 未验证 |
+| A12 | 健康检查、说明页、路由、聊天回归及静态检查通过，本机页面在 5.11 复核 | 未验证 |
+
+## 5.11 整课验收
+
+六个任务完成后再做。先在 `apps/api` 执行 5.10 的全量测试和静态检查，然后观察两个独立进程之间的 HTTP 请求。下面的操作**尚未执行**。
+
+### A13 用 Mock 跑通同一条追问
+
+终端 A 从项目根目录启动。显式指定 `mock`，避免被本机文件中的真实模式覆盖。
+
+```sh
+cd apps/api
+MODEL_PROVIDER=mock go run .
+```
+
+终端 B 在任意目录执行。将 5.2 的输入保存在当前终端变量里，稍后切换 Provider 时复用。
+
+```sh
+base=http://127.0.0.1:8000
+question='{
+  "messages": [
+    {"role": "system", "content": "只依据原文作答，缺少的信息请明确说明。"},
+    {"role": "user", "content": "订单接口将在下月移除 buyer_name 字段。请用一句话概括变更，并说明影响哪些调用方。"},
+    {"role": "assistant", "content": "订单接口下月将移除 buyer_name 字段，公告未列出受影响的调用方。"},
+    {"role": "user", "content": "那订单导出会受影响吗？"}
+  ],
+  "generation": {"max_output_tokens": 128}
+}'
+
+curl -i "$base/health"
+curl -i "$base/docs"
+curl -i "$base/v1/chat" -H 'Content-Type: application/json' --data-binary "$question"
+curl -i "$base/v1/chat" -H 'Content-Type: application/json' -d '{}'
+```
+
+依次核对 `provider`、说明页、完整回答和错误字段。最后回终端 A 按 Ctrl+C 停止服务。保留终端 B。
+
+### A14 有密钥时再切到真实模型
+
+这一步会把示例对话发送给配置的服务，可能消耗额度。没有可用密钥时，保留「真实调用未验证」，可以继续用 Mock 练习。
+
+1. 确认 A1 已通过。在 `apps/api` 使用本机编辑器填写被忽略的 `.env`。文件不存在时才从 `.env.example` 复制。不要把真实密钥放进 AI 指令、命令历史、日志、截图或提交。
+2. 选择支持本课 Chat Completions 字段的模型。设置 `MODEL_PROVIDER=openai_compatible`、`MODEL_BASE_URL`、`MODEL_API_KEY`、`MODEL_NAME` 和 `MODEL_TIMEOUT_SECONDS=30`。基础地址按所用服务填写。5.4 的示例域名和模型名称仅供测试。
+3. 在终端 A 的 `apps/api` 用下面的命令启动。括号让这次启动忽略当前终端里可能已有的五个同名变量，避免旧地址或旧密钥覆盖刚填写的文件。原终端的环境保持不变。
+
+```sh
+(
+  unset MODEL_PROVIDER MODEL_BASE_URL MODEL_API_KEY MODEL_NAME MODEL_TIMEOUT_SECONDS
+  go run .
+)
+```
+
+在终端 B 先执行下面第一条，确认 `provider` 已变为 `openai_compatible`，再执行第二条。复用同一个 `question`，客户端不传厂商密钥。
+
+```sh
+curl -i "$base/health"
+curl -i "$base/v1/chat" -H 'Content-Type: application/json' --data-binary "$question"
+```
+
+若仍显示 `mock`，先检查是否重启了正确的进程，以及当前目录是否能加载刚才的文件。若聊天返回 502，按 `run_id` 查日志。先看状态码和错误类别，再核对基础地址是否重复了 `/v1`、密钥是否有效、模型是否支持这些参数，以及返回格式是否符合 5.4。不要把请求头或上游原文贴进笔记。
+
+完成后停止本次服务。下次只做本地练习时，用 `MODEL_PROVIDER=mock go run .` 显式启动。
+
+| 编号 | 验证层次 | 预期 | 实测 |
+| --- | --- | --- | --- |
+| A12 | 本机说明页 | `/docs` 返回 200，健康检查示例、生成参数和错误说明与接口一致 | 未验证 |
+| A13 | 本机 HTTP + Mock | `/health` 为 200 且显示 `mock`。主例 200，回显最后一句，模型 `mock-1`，模拟用量 11/25，编号非空且耗时非负。`{}` 返回 422 并指出 `messages` | 未验证 |
+| A14 | 本机 HTTP + 真实模型 | `/health` 显示 `openai_compatible`。主例 200，有真实回答和可解释的模型名，六个字段齐全。无需匹配示例文案或 80/24 | 未验证 |
+
+## 5.12 学习总结
+
+再回答开头的问题。HTTP 200 只能说明网关返回了成功响应。要确认上限 128 送到了模型服务，先看 A3 中聊天服务传给 Provider 的值，再看 A5 中假上游实际收到的 `max_tokens`。如果前者是 128，后者是 512，就能把问题缩小到适配器的请求构造。真实账号和所选模型能否接受这份请求，要看 A14。
+
+完成练习后，试着不用看代码回答三个问题。
+
+1. 为什么 `/health` 显示 `openai_compatible`，聊天仍可能失败？[对照任务 6](#510-任务-6-启动时选择模型服务)
+2. 为什么 `choices: []` 在一次完整回答和流式统计事件中有不同的处理？[对照任务 3](#57-任务-3-取得完整回答) 和 [任务 4](#58-任务-4-逐段读取回答)
+3. 为什么收到两段文字后还要检查回调时机和结束标记？[对照任务 4](#58-任务-4-逐段读取回答)
+
+**当前进度**　任务 1 的配置读取和校验已通过进程内测试。运行中的服务仍沿用第 4 课的 Mock。任务 2～6 和整课联调均未验证。每次完成任务后按编号补上实测和代码位置，整课验收后同步[学习进度](../README.md)与[开发日志](../../dev-log.md)。
+
+这次每个客户端还要自己写“只依据原文作答”这条规则。如果订单公告摘要有三个入口，改一次规则就得检查三个地方。[第 6 课](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-06-prompt-management.html)会把这些提示词整理成带变量和版本的模板。
