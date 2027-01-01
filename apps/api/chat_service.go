@@ -33,3 +33,40 @@ func (s *ChatService) Chat(ctx context.Context, req ChatRequest) (ChatResponse, 
 		LatencyMS:    latencyMS,
 	}, nil
 }
+
+// Summarize 接收已校验的原文，只调用一次 Provider，结果通过校验后才组装响应。
+func (s *ChatService) Summarize(ctx context.Context, req SummaryRequest) (SummaryResponse, error) {
+	started := time.Now()
+	registry, err := NewPromptRegistry(summaryPromptV1())
+	if err != nil {
+		return SummaryResponse{}, err
+	}
+	prompt, err := registry.Render("summary.basic", "1.0.0", map[string]string{
+		"source_text": req.Text,
+	})
+	if err != nil {
+		return SummaryResponse{}, err
+	}
+
+	reply, err := s.provider.Complete(ctx, prompt.Messages, nil, defaultGenerationConfig())
+	if err != nil {
+		return SummaryResponse{}, err
+	}
+	result, err := ParseSummary(reply.Text)
+	if err != nil {
+		return SummaryResponse{}, err
+	}
+	latencyMS := time.Since(started).Milliseconds()
+
+	return SummaryResponse{
+		RunID:         rand.Text(),
+		SchemaVersion: SummarySchemaVersion,
+		Result:        result,
+		Model:         reply.Model,
+		PromptID:      prompt.PromptID,
+		PromptVersion: prompt.Version,
+		InputTokens:   reply.InputTokens,
+		OutputTokens:  reply.OutputTokens,
+		LatencyMS:     latencyMS,
+	}, nil
+}

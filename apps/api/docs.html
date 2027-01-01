@@ -21,7 +21,7 @@
 <body>
 <main>
   <h1>Agent Platform API <small>0.1.0</small></h1>
-  <p>先检查服务选用了哪种模型提供方（Provider），再发送聊天请求。密钥由服务端保管，客户端只需提交对话和可选参数。</p>
+  <p>先检查服务选用了哪种模型提供方（Provider），再提交对话或待总结的原文。密钥由服务端保管。</p>
 
   <h2><a href="/health">GET /health</a></h2>
   <p>查看启动时选定的 Provider。健康检查不会调用模型，无法验证上游是否可用。</p>
@@ -29,7 +29,7 @@
 Content-Type: application/json
 
 {"status":"ok","provider":"mock"}</pre>
-  <p>默认的 <code>mock</code> 在本机回显最后一条用户消息。切换到 <code>openai_compatible</code> 并重启后，聊天请求会发送到配置的模型服务，可能产生费用。</p>
+  <p>默认的 <code>mock</code> 在本机模拟回复。切换到 <code>openai_compatible</code> 并重启后，对话和摘要原文会发送到配置的模型服务，可能产生费用。</p>
 
   <h2>POST /v1/chat</h2>
   <p><code>messages</code> 按对话顺序包含至少一条消息。每条消息的 <code>role</code> 可为 system、user 或 assistant，<code>content</code> 至少一个字符。</p>
@@ -65,10 +65,34 @@ Content-Type: application/json
 }</pre>
   <p>接口一次返回完整 JSON。Mock 用字符数模拟用量，不按输出上限截断。兼容服务的用量取自上游，缺失的项为 <code>null</code>，明确返回的 0 会保留。</p>
 
+  <h2>POST /v1/summaries</h2>
+  <p>提交一段 10～10000 个字符的原文。网关生成提示词并调用一次模型。校验通过后，可直接读取 <code>result</code> 中的标题、摘要和关键词数组。</p>
+  <pre>curl -i http://127.0.0.1:8000/v1/summaries \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"结构化输出必须先经过 JSON 解析和业务 Schema 校验，才能进入后续业务流程。"}'</pre>
+  <h3>200 · Mock 响应示例</h3>
+  <pre>{
+  "run_id": "run-demo-02",
+  "schema_version": "summary.v1",
+  "result": {
+    "title": "Mock 摘要",
+    "summary": "请总结下面的原文：\n\n结构化输出必须先经过 JSON 解析和业务 Schema 校验，才能进入后续业务流程。",
+    "keywords": ["mock", "summary"]
+  },
+  "model": "mock-1",
+  "prompt_id": "summary.basic",
+  "prompt_version": "1.0.0",
+  "input_tokens": 54,
+  "output_tokens": 118,
+  "latency_ms": 0
+}</pre>
+  <p>Mock 截取整条用户消息的前 80 个字符，包含提示语和换行。这里的 54 和 118 是模拟用量。</p>
+
   <h2>调用失败</h2>
   <h3>422 · 请求校验失败</h3>
-  <p>例如提交 {} 时缺少消息，服务会在调用 Provider 前返回错误。</p>
+  <p>聊天请求缺少消息，或摘要原文长度越界时，网关会在调用 Provider 前返回错误。</p>
   <pre>{"error":"messages must contain at least one message"}</pre>
+  <pre>{"error":"text must contain 10 to 10000 characters"}</pre>
   <h3>502 · 模型服务调用失败</h3>
   <p>超时、连接失败、上游 HTTP 错误或无法解析回答时，服务返回错误码和说明。提供 <code>run_id</code> 可帮助开发者查询对应日志。</p>
   <pre>{
@@ -76,8 +100,16 @@ Content-Type: application/json
   "message": "模型服务响应超时",
   "run_id": "run-failed-05"
 }</pre>
+  <h3>502 · 摘要校验失败</h3>
+  <p>模型返回了非 JSON 文本或不符合约定的摘要。例如只返回标题时，网关直接报错，不返回部分结果。</p>
+  <pre>{
+  "code": "invalid_structured_output",
+  "message": "model JSON does not match SummaryResult",
+  "run_id": "run-failed-07"
+}</pre>
   <h3>500 · 内部错误</h3>
   <pre>{"error":"chat failed"}</pre>
+  <pre>{"error":"summary failed"}</pre>
 </main>
 </body>
 </html>

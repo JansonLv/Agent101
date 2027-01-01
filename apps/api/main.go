@@ -64,7 +64,10 @@ func newHandlerWithProvider(providerName string, provider ModelProvider) http.Ha
 	router.HEAD(healthPath, health)
 	router.GET("/docs", docs)
 	router.HEAD("/docs", docs)
-	router.POST(chatPath, chatHandler(NewChatService(provider)))
+
+	service := NewChatService(provider)
+	router.POST(chatPath, chatHandler(service))
+	router.POST("/v1/summaries", summaryHandler(service))
 	return router
 }
 

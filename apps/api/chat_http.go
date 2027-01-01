@@ -31,7 +31,7 @@ func chatHandler(service *ChatService) gin.HandlerFunc {
 
 		resp, err := service.Chat(c.Request.Context(), req)
 		if err != nil {
-			writeChatError(c, err)
+			writeServiceError(c, err, "chat failed")
 			return
 		}
 		c.JSON(http.StatusOK, resp)
@@ -46,15 +46,22 @@ var publicProviderMessages = map[string]string{
 	"invalid_provider_response": "模型服务返回了无法识别的数据",
 }
 
-func writeChatError(c *gin.Context, err error) {
+func writeServiceError(c *gin.Context, err error, fallback string) {
 	var upstream *ProviderError
-	if errors.As(err, &upstream) && upstream != nil {
-		if message, ok := publicProviderMessages[upstream.Code]; ok {
-			runID := rand.Text()
-			log.Printf("provider call failed run_id=%s code=%s", runID, upstream.Code)
-			c.JSON(http.StatusBadGateway, gin.H{"code": upstream.Code, "message": message, "run_id": runID})
-			return
-		}
+	var invalid *StructuredOutputError
+	var code, message string
+	switch {
+	case errors.As(err, &upstream) && upstream != nil:
+		code, message = upstream.Code, publicProviderMessages[upstream.Code]
+	case errors.As(err, &invalid) && invalid != nil:
+		code, message = "invalid_structured_output", invalid.Message
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{"error": "chat failed"})
+	if message == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fallback})
+		return
+	}
+
+	runID := rand.Text()
+	log.Printf("gateway request failed run_id=%s code=%s", runID, code)
+	c.JSON(http.StatusBadGateway, gin.H{"code": code, "message": message, "run_id": runID})
 }

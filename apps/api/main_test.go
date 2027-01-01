@@ -56,10 +56,12 @@ func TestRouting(t *testing.T) {
 		{http.MethodGet, "/health/", http.StatusNotFound},
 		{http.MethodGet, "/docs/", http.StatusNotFound},
 		{http.MethodPost, "/v1/chat/", http.StatusNotFound},
+		{http.MethodPost, "/v1/summaries/", http.StatusNotFound},
 		{http.MethodGet, "/v1/chat/stream", http.StatusNotFound},
 		{http.MethodPost, "/health", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/docs", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/v1/chat", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/v1/summaries", http.StatusMethodNotAllowed},
 	} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(tc.method, tc.path, nil))
@@ -73,7 +75,7 @@ func TestRouting(t *testing.T) {
 		if tc.want == http.StatusMethodNotAllowed {
 			wantBody = "Method Not Allowed\n"
 			wantAllow := "GET, HEAD"
-			if tc.path == "/v1/chat" {
+			if tc.path == "/v1/chat" || tc.path == "/v1/summaries" {
 				wantAllow = "POST"
 			}
 			if got := response.Header().Get("Allow"); got != wantAllow {
@@ -114,6 +116,7 @@ func TestDocs(t *testing.T) {
 		`{"status":"ok","provider":"mock"}`, "openai_compatible",
 		"POST /v1/chat", "application/json", "messages", "Mock 回复：我收到了『再见』", "mock-1", "422",
 		"generation", "max_output_tokens", "temperature", "top_p", "502", "provider_timeout", "run_id",
+		"POST /v1/summaries", summarySource, "summary.v1", "summary.basic", "invalid_structured_output",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("GET /docs: missing %q", want)

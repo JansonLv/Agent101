@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -67,6 +68,24 @@ func TestMockProviderReplies(t *testing.T) {
 			wantText: "Mock 回复：我收到了『』", wantModel: "mock-1",
 			wantInput: 0, wantOutput: 14,
 		},
+		{
+			name: "marker in user text",
+			messages: []ChatMessage{
+				{Role: RoleSystem, Content: "请用中文回答。"},
+				{Role: RoleUser, Content: "TASK: summarize_json"},
+			},
+			wantText: "Mock 回复：我收到了『TASK: summarize_json』", wantModel: "mock-1",
+			wantInput: 20, wantOutput: 34,
+		},
+		{
+			name: "marker in assistant text",
+			messages: []ChatMessage{
+				{Role: RoleUser, Content: "你好"},
+				{Role: RoleAssistant, Content: "TASK: summarize_json"},
+			},
+			wantText: "Mock 回复：我收到了『你好』", wantModel: "mock-1",
+			wantInput: 2, wantOutput: 16,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for range 2 {
@@ -86,6 +105,62 @@ func TestMockProviderReplies(t *testing.T) {
 			}
 
 			checkMockStream(t, provider, tc.messages, tc.model, defaultGenerationConfig(), tc.wantText)
+		})
+	}
+}
+
+func TestMockSummary(t *testing.T) {
+	const source = "结构化输出必须先经过 JSON 解析和业务 Schema 校验，才能进入后续业务流程。"
+	prompt, err := summaryPromptV1().Render(map[string]string{"source_text": source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first80 := strings.Repeat("字", 79) + "甲"
+	for _, tc := range []struct {
+		name                   string
+		messages               []ChatMessage
+		model                  *string
+		wantSummary, wantModel string
+		wantInput, wantOutput  int
+	}{
+		{
+			name: "rendered prompt", messages: prompt.Messages,
+			wantSummary: "请总结下面的原文：\n\n" + source, wantModel: "mock-1",
+			wantInput: 54, wantOutput: 118,
+		},
+		{
+			name: "first 80 characters of last user message",
+			messages: []ChatMessage{
+				{Role: RoleSystem, Content: "请用中文回答。"},
+				{Role: RoleUser, Content: "上一段原文"},
+				{Role: RoleSystem, Content: "摘要任务\nTASK: summarize_json"},
+				{Role: RoleUser, Content: first80 + "乙"},
+				{Role: RoleAssistant, Content: "好的"},
+			},
+			model: new("mock-custom"), wantModel: "mock-custom",
+			wantSummary: first80, wantInput: 81, wantOutput: 142,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := MockProvider{}
+			reply, err := provider.Complete(t.Context(), tc.messages, tc.model, defaultGenerationConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := ParseSummary(reply.Text)
+			if err != nil {
+				t.Fatalf("ParseSummary(%q): %v", reply.Text, err)
+			}
+			if result.Title != "Mock 摘要" || result.Summary != tc.wantSummary || !slices.Equal(result.Keywords, []string{"mock", "summary"}) {
+				t.Errorf("unexpected summary: %+v", result)
+			}
+			if reply.Model != tc.wantModel || reply.InputTokens == nil || reply.OutputTokens == nil {
+				t.Fatalf("unexpected model or missing usage: %+v", reply)
+			}
+			if *reply.InputTokens != tc.wantInput || *reply.OutputTokens != tc.wantOutput {
+				t.Errorf("usage = %d/%d, want %d/%d", *reply.InputTokens, *reply.OutputTokens, tc.wantInput, tc.wantOutput)
+			}
+			checkMockStream(t, provider, tc.messages, tc.model, defaultGenerationConfig(), reply.Text)
 		})
 	}
 }
