@@ -14,10 +14,10 @@
 
 | 光标位置 | gopls 返回的结果 |
 | --- | --- |
-| [ModelProvider](../../apps/api/provider.go#L18) | 4 个实现，含 [MockProvider](../../apps/api/mock_provider.go#L10)、[*OpenAICompatibleProvider](../../apps/api/openai_compatible.go#L17) 和两个测试类型 |
+| [ModelProvider](../../apps/api/provider.go#L18) | 4 个实现，含 [MockProvider](../../apps/api/mock_provider.go#L13)、[*OpenAICompatibleProvider](../../apps/api/openai_compatible.go#L17) 和两个测试类型 |
 | 两个非测试结构体的类型名 | 各自反查到 [ModelProvider](../../apps/api/provider.go#L18) |
-| [ModelProvider.Complete](../../apps/api/provider.go#L21) 和 [Complete 调用处](../../apps/api/chat_service.go#L21) | 都返回 4 个方法实现。[Mock 的 Complete](../../apps/api/mock_provider.go#L13) 和 [OpenAI 兼容服务的 Complete](../../apps/api/openai_compatible.go#L107) 都能反查到接口方法 |
-| [ModelProvider.Stream](../../apps/api/provider.go#L26) | 返回 4 个方法实现。[Mock 的 Stream](../../apps/api/mock_provider.go#L40) 和 [OpenAI 兼容服务的 Stream](../../apps/api/openai_compatible.go#L125) 都能反查到接口方法 |
+| [ModelProvider.Complete](../../apps/api/provider.go#L21) 和 [Complete 调用处](../../apps/api/chat_service.go#L21) | 都返回 4 个方法实现。[Mock 的 Complete](../../apps/api/mock_provider.go#L16) 和 [OpenAI 兼容服务的 Complete](../../apps/api/openai_compatible.go#L107) 都能反查到接口方法 |
+| [ModelProvider.Stream](../../apps/api/provider.go#L26) | 返回 4 个方法实现。[Mock 的 Stream](../../apps/api/mock_provider.go#L63) 和 [OpenAI 兼容服务的 Stream](../../apps/api/openai_compatible.go#L125) 都能反查到接口方法 |
 
 类型层次查询也返回相同的 4 个类型，其中 [exampleProvider](../../apps/api/provider_test.go#L12) 和 [recordingChatProvider](../../apps/api/chat_service_test.go#L14) 只出现在测试文件里。数量表示满足接口的候选。判断服务实际使用哪个实现，要看[启动时传给处理器的对象](../../apps/api/main.go#L28)，调研时这里传的是 `MockProvider{}`。
 
@@ -31,7 +31,7 @@
 | --- | --- | --- |
 | [GoGo CodeLens](https://marketplace.visualstudio.com/items?itemName=xiaoxuxxxx.gogo-codelens) 1.4.4 <br> `xiaoxuxxxx.gogo-codelens` | 类型、方法均可双向查看。声明上方用 ↓↓ 和 ↑↑ 标明方向，多项显示数量 | [一个结果直达，多个结果在原处预览](https://github.com/XiaoXuxxxx/gogo-codelens/blob/dd3ff2f27df047d8ac458b2b083f4e10c22a6f42/src/codelens/CodeLensMaker.ts#L44-L66)。默认反查提示不写接口名。[方法定位代码](https://github.com/XiaoXuxxxx/gogo-codelens/blob/dd3ff2f27df047d8ac458b2b083f4e10c22a6f42/src/symbol/handler/MethodSymbolHandler.ts#L94-L144) 可能漏掉整段写在一行的方法 |
 | [Go Implementation Lens](https://marketplace.visualstudio.com/items?itemName=AnirudhAgarwal.go-implementation-lens) 1.1.0 <br> `AnirudhAgarwal.go-implementation-lens` | 类型、方法均有[行号旁箭头](https://github.com/anirudhagarwal365/go-implementation-lens/blob/f9f925b322baeeba59ce922db51ff72357ca2f7d/src/gutterDecorationProvider.ts#L38-L90)。点声明上方的文字跳转，反查能直接看到[接口名或接口方法名](https://github.com/anirudhagarwal365/go-implementation-lens/blob/f9f925b322baeeba59ce922db51ff72357ca2f7d/src/codeLensProvider.ts#L132-L189) | 正向多结果默认进侧栏。结构体可列多个接口，但[从具体方法反查只取第一个结果](https://github.com/anirudhagarwal365/go-implementation-lens/blob/f9f925b322baeeba59ce922db51ff72357ca2f7d/src/goAnalyzer.ts#L230-L251)，要看全可按 `⌘F12` |
-| [Go Interface Detector](https://marketplace.visualstudio.com/items?itemName=rifanid98.go-interface-detector) 0.1.2 <br> `rifanid98.go-interface-detector` | 提供方法级双向链接、左侧绿勾和[悬停提示](https://github.com/rifanid98/vs-go-interface-detector/blob/a058100cd3508250587dbbc8905f0c11bd44ec9a/src/extension.ts#L430-L499)，未提供类型声明上的双向链接 | 多结果可在原处预览或用下拉列表。它用[正则识别接收者](https://github.com/rifanid98/vs-go-interface-detector/blob/a058100cd3508250587dbbc8905f0c11bd44ec9a/src/extension.ts#L366-L395)，本项目的 [func (MockProvider) Complete](../../apps/api/mock_provider.go#L13) 没写接收者变量名，反查提示会漏掉 |
+| [Go Interface Detector](https://marketplace.visualstudio.com/items?itemName=rifanid98.go-interface-detector) 0.1.2 <br> `rifanid98.go-interface-detector` | 提供方法级双向链接、左侧绿勾和[悬停提示](https://github.com/rifanid98/vs-go-interface-detector/blob/a058100cd3508250587dbbc8905f0c11bd44ec9a/src/extension.ts#L430-L499)，未提供类型声明上的双向链接 | 多结果可在原处预览或用下拉列表。它用[正则识别接收者](https://github.com/rifanid98/vs-go-interface-detector/blob/a058100cd3508250587dbbc8905f0c11bd44ec9a/src/extension.ts#L366-L395)，本项目的 [func (MockProvider) Complete](../../apps/api/mock_provider.go#L16) 没写接收者变量名，反查提示会漏掉 |
 
 ## 建议配置
 

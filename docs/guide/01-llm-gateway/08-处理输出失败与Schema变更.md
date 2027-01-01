@@ -2,7 +2,7 @@
 
 [学习目录](../README.md) · [上一课](07-定义结构化输出契约.md) · [原讲义](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-08-structured-output-recovery.html) · [第 9 课原讲义](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-09-reliability-routing.html)
 
-**讲义已准备，实践未验证。** 有了第 7 课的[独立解析函数](07-定义结构化输出契约.md#字段与解析验收)就能先做错误分类。纠错和版本回归还需要第 7 课的摘要接口。
+**讲义已准备，实践未验证。** 第 7 课的[独立解析函数](07-定义结构化输出契约.md#字段与解析验收)和[摘要接口](07-定义结构化输出契约.md#接口验收)已通过本机验收。当前模型只答一次，校验失败就返回 502。
 
 AI 开发与验收指令　[1 处理摘要失败](#ai-指令-1-处理摘要失败) · [2 管理版本与回归样本](#ai-指令-2-管理版本与回归样本)
 
@@ -152,10 +152,10 @@ B 先写并运行 TestSummaryRepair，再给 Summarize 加一次有限纠错。�
 go test -count=1 -v -run '^(TestSummaryClassification|TestParseSummary.*)$' .
 ```
 
-**B 未验证。** 第 7 课摘要接口接通后，用 `httptest` 检查响应，测试替身核对次数。第 7 课的单次失败用例要显式关闭纠错。
+**B 未验证。** 用 `httptest` 检查响应，测试替身核对次数。实现纠错后，第 7 课的[单次失败用例](../../../apps/api/summary_http_test.go#L94)要显式关闭纠错。
 
 ```sh
-go test -count=1 -v -run '^(TestSummaryRepair|TestSummaryHTTP|TestChatHTTP.*)$' .
+go test -count=1 -v -run '^(TestSummaryRepair|TestSummaryHTTP|TestChatHTTP)' .
 ```
 
 首次成功只调一次。先错后对时，关键词为 `gateway`，合计用量为 220/70。连续失败两次返回 8.5 的 502。让第一次耗尽时间，或分别把 Token、费用上限调到 640，预期没有第二次调用。明确拒绝、截断、上游超时也都不纠错。
@@ -262,4 +262,4 @@ go test -count=1 ./...
 
 ## 8.10 学习总结
 
-一次任务可以有两次调用，两次都要记账。当前只验证了第 7 课的解析能力，分类、纠错和版本回归仍待实践。[第 9 课](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-09-reliability-routing.html)再处理超时、限流、退避、备用模型和路由，两层要共享总预算。
+一次任务可以有两次调用，两次都要记账。当前已验证第 7 课的单次调用和校验失败响应，分类、纠错和版本回归仍待实践。[第 9 课](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-09-reliability-routing.html)再处理超时、限流、退避、备用模型和路由，两层要共享总预算。

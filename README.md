@@ -22,16 +22,19 @@ go test ./...
 MODEL_PROVIDER=mock go run .
 ```
 
-在另一个终端先确认当前 Provider，再试发消息。
+在另一个终端先确认当前 Provider 为 `mock`，再试发消息和摘要原文。
 
 ```sh
 curl -i http://127.0.0.1:8000/health
 curl -i http://127.0.0.1:8000/v1/chat \
   -H 'Content-Type: application/json' \
   -d '{"messages":[{"role":"user","content":"再见"}],"generation":{"max_output_tokens":128}}'
+curl -i http://127.0.0.1:8000/v1/summaries \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"结构化输出必须先经过 JSON 解析和业务 Schema 校验，才能进入后续业务流程。"}'
 ```
 
-健康检查应返回 HTTP 200 和 `{"status":"ok","provider":"mock"}`。聊天响应的 `text` 应为“Mock 回复：我收到了『再见』”，`model` 为 `mock-1`。在浏览器打开[接口说明](http://127.0.0.1:8000/docs)可查看生成参数、用量和错误示例。按 Ctrl+C 停止服务。
+健康检查应返回 HTTP 200 和 `{"status":"ok","provider":"mock"}`。聊天响应的 `text` 应为“Mock 回复：我收到了『再见』”，`model` 为 `mock-1`。摘要响应的 `schema_version` 应为 `summary.v1`，可直接读到 `result.keywords` 数组 `["mock","summary"]`。在浏览器打开[接口说明](http://127.0.0.1:8000/docs)可查看完整示例。按 Ctrl+C 停止服务。
 
 ### 切换到 OpenAI 兼容服务
 

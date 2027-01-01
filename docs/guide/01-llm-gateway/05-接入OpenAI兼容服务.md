@@ -166,7 +166,7 @@ data: [DONE]
 - **422**　发 `{}` 时缺少 `messages`，网关直接拒绝，模型服务收不到请求。
 - **502**　请求合法，但模型服务超时、连不上、返回 HTTP 错误，或返回了无法解析的回答。适配器把原因写入 `ProviderError`。
 
-比如上游限流返回 429，[writeChatError](../../../apps/api/chat_http.go#L49) 会向客户端返回 502。
+比如上游限流返回 429，[writeServiceError](../../../apps/api/chat_http.go#L49) 会向客户端返回 502。
 
 ```json
 {"code":"provider_http_error","message":"模型服务返回了 HTTP 错误","run_id":"run-demo-05"}

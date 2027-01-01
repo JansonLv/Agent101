@@ -2,9 +2,9 @@
 
 跟随 [AI Agent 101](https://agent101.riconext.cn/course/) 的七章课程，在同一个项目中逐步实现 Agent 平台。后端用 Go 实践，每课保留原课程的学习目标和验收要求。
 
-**从这里继续**　[第 7 课](01-llm-gateway/07-定义结构化输出契约.md)已通过[字段与解析验收](01-llm-gateway/07-定义结构化输出契约.md#字段与解析验收)。从[第三步](01-llm-gateway/07-定义结构化输出契约.md#74-第三步让-mock-生成摘要)读到第五步，再用[一段 AI 指令](01-llm-gateway/07-定义结构化输出契约.md#ai-指令-2-接通摘要接口)完成 Mock、服务层和 HTTP 接口的开发与验收。
+**从这里继续**　[第 8 课](01-llm-gateway/08-处理输出失败与Schema变更.md)讲义已准备，实践未验证。先对照[两份模型答复](01-llm-gateway/08-处理输出失败与Schema变更.md#81-前言)，判断第一次错在哪里，再看[错误分类](01-llm-gateway/08-处理输出失败与Schema变更.md#82-为失败建立稳定分类)和[有限纠错](01-llm-gateway/08-处理输出失败与Schema变更.md#84-实现有限纠错)。从[指令 1](01-llm-gateway/08-处理输出失败与Schema变更.md#ai-指令-1-处理摘要失败)开始实践。
 
-**预习第 8 课**　对照[两份模型答复](01-llm-gateway/08-处理输出失败与Schema变更.md#81-前言)，判断第一次错在哪里。现在可以先做[错误分类](01-llm-gateway/08-处理输出失败与Schema变更.md#83-把解析与调用分开)。第 7 课接口验收通过后，用[同一段指令](01-llm-gateway/08-处理输出失败与Schema变更.md#ai-指令-1-处理摘要失败)继续做纠错，再做[版本与回归](01-llm-gateway/08-处理输出失败与Schema变更.md#86-管理-schema-演进)。
+**复习第 7 课**　从[真实模型联调](01-llm-gateway/07-定义结构化输出契约.md#真实模型联调)查看网关发出的请求和模型返回的摘要，核对同一笔 Token 用量。[第六步](01-llm-gateway/07-定义结构化输出契约.md#77-第六步用样本核对两份约束)可查看导出的 JSON Schema，用[指令 3](01-llm-gateway/07-定义结构化输出契约.md#ai-指令-3-导出-json-schema)复测。
 
 **复习第 6 课**　对照[两条消息](01-llm-gateway/06-管理提示词模板、变量与版本.md#63-system-prompt-的职责边界)和[模板](01-llm-gateway/06-管理提示词模板、变量与版本.md#64-创建-prompt-数据模型)，看看换一篇原文时什么会变。首次开发可复制[一条 AI 指令](01-llm-gateway/06-管理提示词模板、变量与版本.md#ai-开发与验收指令)，已有实现直接看[三项验收和七项自检](01-llm-gateway/06-管理提示词模板、变量与版本.md#611-本课验收)。
 
@@ -43,7 +43,7 @@
 | 04 | [用 Provider 隔离模型服务，接入 Mock](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-04-provider-abstraction-mock.html) | [已完成 · 进程内与本机 HTTP 验收通过](01-llm-gateway/04-用Provider隔离模型服务.md) |
 | 05 | [接入 OpenAI 兼容服务](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-05-openai-compatible-provider.html) | [已完成 · 独立进程与真实模型联调通过](01-llm-gateway/05-接入OpenAI兼容服务.md) |
 | 06 | [管理提示词模板、变量与版本](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-06-prompt-management.html) | [已完成 · 进程内校验、渲染、版本查找和书面自检通过](01-llm-gateway/06-管理提示词模板、变量与版本.md) |
-| 07 | [定义结构化输出契约](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-07-structured-output-contract.html) | [进行中 · 已验证业务 Schema 和摘要解析](01-llm-gateway/07-定义结构化输出契约.md) |
+| 07 | [定义结构化输出契约](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-07-structured-output-contract.html) | [已完成 · 六步本地实践和真实模型摘要联调通过](01-llm-gateway/07-定义结构化输出契约.md) |
 | 08 | [处理输出失败与 Schema 变更](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-08-structured-output-recovery.html) | [进行中 · 讲义已准备，实践未验证](01-llm-gateway/08-处理输出失败与Schema变更.md) |
 | 09 | [重试、降级与模型路由](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-09-reliability-routing.html) | 未开始 |
 | 10 | [追踪每次调用的耗时和成本](https://agent101.riconext.cn/course/core/chapter-01-llm-gateway/lesson-10-observability-cost.html) | 未开始 |
